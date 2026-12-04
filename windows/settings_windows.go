@@ -149,9 +149,9 @@ func (app *application) buildSettings() {
 
 	const right, rightWidth = 404, 268
 	app.control("STATIC", "動作", 0, 0, right, 20, rightWidth, 24, true)
-	ui.embedded = app.control("BUTTON", "文章や複数行に含まれるURLも整理する", checkbox|0x2000,
+	ui.embedded = app.control("BUTTON", "文章や複数行に含まれる\nURLも整理する", checkbox|0x2000,
 		idEmbedded, right, 46, rightWidth, 44, false) // BS_MULTILINE
-	ui.login = app.control("BUTTON", "Windows ログイン時に自動起動", checkbox|0x2000,
+	ui.login = app.control("BUTTON", "Windows ログイン時に\n自動起動", checkbox|0x2000,
 		idStartup, right, 93, rightWidth, 42, false)
 
 	app.control("STATIC", "表示", 0, 0, right, 150, rightWidth, 24, true)
