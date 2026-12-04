@@ -130,7 +130,11 @@ func run() error {
 	app := &application{
 		settingsFile: filepath.Join(directory, "settings.json"),
 		startup:      findStartup(),
+		ui: settingsUI{
+			appearanceFile: filepath.Join(directory, "appearance.json"),
+		},
 	}
+	app.ui.appearance = readAppearance(app.ui.appearanceFile)
 	if settings, err := readSettings(app.settingsFile); err == nil {
 		app.settings = settings
 	} else if !os.IsNotExist(err) {
@@ -140,7 +144,10 @@ func run() error {
 	if err := app.open(); err != nil {
 		return err
 	}
-	defer destroyWindow.Call(app.window)
+	defer func() {
+		destroyWindow.Call(app.window)
+		app.ui.releaseFonts()
+	}()
 	if err := app.addTray(); err != nil {
 		return err
 	}
@@ -197,11 +204,11 @@ func (app *application) open() error {
 		return err
 	}
 	const useDefault = 0x80000000
-	const style = 0x00ca0000 // Caption, system menu and minimize button.
-	app.ui.measure(style)
+	app.ui.measureDPI()
+	width, height := app.ui.windowSize()
 	window, _, err := createWindow.Call(0, uintptr(unsafe.Pointer(class.className)),
-		uintptr(unsafe.Pointer(wide("ClipClean の設定"))), style, useDefault, useDefault,
-		uintptr(app.ui.width), uintptr(app.ui.height), 0, 0, app.instance, 0)
+		uintptr(unsafe.Pointer(wide("ClipClean の設定"))), settingsStyle, useDefault, useDefault,
+		width, height, 0, 0, app.instance, 0)
 	runtime.KeepAlive(class)
 	if window == 0 {
 		return err
@@ -302,6 +309,9 @@ func windowProc(window uintptr, msg uint32, wparam, lparam uintptr) uintptr {
 			}
 		case wmStartupDone:
 			app.finishStartup()
+			return 0
+		case wmAppearanceDone:
+			app.finishAppearanceSelection(int(wparam))
 			return 0
 		}
 	}

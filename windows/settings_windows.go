@@ -8,6 +8,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -18,50 +20,85 @@ import (
 )
 
 const (
-	idEmbedded    = 200
-	idStartup     = 201
-	idExport      = 202
-	idImport      = 203
-	idUnknown     = 204
-	firstSite     = 210
-	firstRule     = 220
-	wmStartupDone = 0x8002
+	settingsStyle  = 0x00ca0000 // Caption, system menu and minimize button.
+	settingsWidth  = 692
+	settingsHeight = 390
+	rulesLeft      = 20
+	rulesWidth     = 374
+	rulesTop       = 92
+	ruleHeight     = 23
+
+	cbAddString = 0x0143
+	cbGetCurSel = 0x0147
+	cbSetCurSel = 0x014e
+
+	idEmbedded       = 200
+	idStartup        = 201
+	idExport         = 202
+	idImport         = 203
+	idUnknown        = 204
+	idFont           = 205
+	idFontSize       = 206
+	firstSite        = 210
+	firstRule        = 220
+	wmStartupDone    = 0x8002
+	wmAppearanceDone = 0x8003
 )
 
 type rect struct{ left, top, right, bottom int32 }
 
+type settingsControl struct {
+	handle              uintptr
+	x, y, width, height int32
+	heading             bool
+}
+
+type appearanceDropdown struct {
+	open, accepted bool
+}
+
 type settingsUI struct {
-	dpi             int32
-	width, height   int32
-	font            uintptr
-	ready           bool
-	site            core.Site
-	siteButtons     []uintptr
-	siteControls    []uintptr
-	embedded, login uintptr
-	startupResult   chan error
+	dpi              int32
+	ready            bool
+	appearanceFile   string
+	appearance       appearanceSettings
+	font, boldFont   uintptr
+	fontChoices      []string
+	fontBox, sizeBox uintptr
+	dropdowns        [2]appearanceDropdown
+	controls         []settingsControl
+	site             core.Site
+	siteButtons      []uintptr
+	ruleButtons      []uintptr
+	unknown, note    uintptr
+	embedded, login  uintptr
+	startupResult    chan error
 }
 
 func (ui *settingsUI) scale(px int32) uintptr { return uintptr((px*ui.dpi + 48) / 96) }
 
-func (ui *settingsUI) measure(style uintptr) {
+func (ui *settingsUI) vertical(px int32) uintptr {
+	return ui.scale(px + px*int32(ui.appearance.Size-defaultAppearanceSize)/20)
+}
+
+func (ui *settingsUI) measureDPI() {
 	dc, _, _ := user32.NewProc("GetDC").Call(0)
-	dpi, _, _ := windows.NewLazySystemDLL("gdi32.dll").NewProc("GetDeviceCaps").Call(dc, 88)
+	dpi, _, _ := gdi32.NewProc("GetDeviceCaps").Call(dc, 88) // LOGPIXELSX
 	user32.NewProc("ReleaseDC").Call(0, dc)
 	ui.dpi = int32(dpi)
 	if ui.dpi <= 0 {
 		ui.dpi = 96
 	}
-	bounds := rect{right: int32(ui.scale(440)), bottom: int32(ui.scale(486))}
-	user32.NewProc("AdjustWindowRectEx").Call(uintptr(unsafe.Pointer(&bounds)), style, 0, 0)
-	ui.width = bounds.right - bounds.left
-	ui.height = bounds.bottom - bounds.top
+}
+
+func (ui *settingsUI) windowSize() (uintptr, uintptr) {
+	bounds := rect{right: int32(ui.scale(settingsWidth)), bottom: int32(ui.vertical(settingsHeight))}
+	user32.NewProc("AdjustWindowRectEx").Call(uintptr(unsafe.Pointer(&bounds)), settingsStyle, 0, 0)
+	return uintptr(bounds.right - bounds.left), uintptr(bounds.bottom - bounds.top)
 }
 
 func (app *application) showSettings() {
 	if !app.ui.ready {
-		// DEFAULT_GUI_FONT uses the Windows UI font and its fallback fonts.
-		app.ui.font, _, _ = windows.NewLazySystemDLL("gdi32.dll").NewProc("GetStockObject").Call(17)
 		app.buildSettings()
 		app.ui.ready = true
 	}
@@ -69,28 +106,126 @@ func (app *application) showSettings() {
 	setForegroundWindow.Call(app.window)
 }
 
-func (app *application) control(class, label string, style uintptr, id int, x, y, width, height int32) uintptr {
-	s := app.ui.scale
+func (app *application) control(class, label string, style uintptr, id int, x, y, width, height int32, heading bool) uintptr {
+	ui := &app.ui
 	child, _, _ := createWindow.Call(0, uintptr(unsafe.Pointer(wide(class))), uintptr(unsafe.Pointer(wide(label))),
-		0x50000000|style, s(x), s(y), s(width), s(height), app.window, uintptr(id), app.instance, 0)
-	sendMessage.Call(child, 0x0030, app.ui.font, 1) // WM_SETFONT
+		0x50000000|style, ui.scale(x), ui.vertical(y), ui.scale(width), ui.vertical(height), app.window, uintptr(id), app.instance, 0)
+	ui.controls = append(ui.controls, settingsControl{child, x, y, width, height, heading})
 	return child
 }
 
 func (app *application) buildSettings() {
 	ui := &app.ui
-	const checkbox = 0x10003 // WS_TABSTOP | BS_AUTOCHECKBOX
-	ui.embedded = app.control("BUTTON", "文章や複数行に含まれるURLも整理する", checkbox, idEmbedded, 16, 12, 405, 24)
-	ui.login = app.control("BUTTON", "Windows ログイン時に自動起動", checkbox, idStartup, 16, 38, 405, 24)
+	const (
+		checkbox = 0x10003  // WS_TABSTOP | BS_AUTOCHECKBOX
+		group    = 0x20000  // WS_GROUP
+		radio    = 0x11009  // WS_TABSTOP | BS_PUSHLIKE | BS_AUTORADIOBUTTON
+		combo    = 0x210203 // WS_VSCROLL | WS_TABSTOP | CBS_HASSTRINGS | CBS_DROPDOWNLIST
+	)
+	app.control("STATIC", "削除するパラメータ", 0, 0, rulesLeft, 20, rulesWidth, 24, true)
+	maxRules := 0
 	for i := 0; i < core.SiteCount(); i++ {
 		site := core.Site(i)
-		ui.siteButtons = append(ui.siteButtons, app.control("BUTTON", site.Label(),
-			0x11002, firstSite+i, 16+int32(i)*138, 73, 132, 30)) // BS_PUSHLIKE | WS_TABSTOP | BS_CHECKBOX
+		style := uintptr(radio)
+		if i == 0 {
+			style |= group
+		}
+		ui.siteButtons = append(ui.siteButtons, app.control("BUTTON", site.Label(), style,
+			firstSite+i, rulesLeft+int32(i)*120, 48, 114, 30, false))
+		maxRules = max(maxRules, len(site.Rules()))
 	}
-	app.control("STATIC", "削除するパラメータ", 0, 0, 16, 114, 400, 20)
-	app.control("BUTTON", "エクスポート", 0x10000, idExport, 112, 447, 102, 28)
-	app.control("BUTTON", "インポート", 0x10000, idImport, 226, 447, 102, 28)
+	for i := 0; i < maxRules; i++ {
+		style := uintptr(checkbox)
+		if i == 0 {
+			style |= group
+		}
+		ui.ruleButtons = append(ui.ruleButtons, app.control("BUTTON", "", style,
+			firstRule+i, rulesLeft, rulesTop+int32(i)*ruleHeight, rulesWidth, ruleHeight, false))
+	}
+	ui.unknown = app.control("BUTTON", "リストにないパラメータも削除する", checkbox, idUnknown,
+		rulesLeft, 0, rulesWidth, ruleHeight, false)
+	ui.note = app.control("STATIC", "動画IDとプレイリスト自体のIDは常に保持", 0, 0,
+		rulesLeft, 0, rulesWidth, 26, false)
+
+	const right, rightWidth = 404, 268
+	app.control("STATIC", "動作", 0, 0, right, 20, rightWidth, 24, true)
+	ui.embedded = app.control("BUTTON", "文章や複数行に含まれるURLも整理する", checkbox|0x2000,
+		idEmbedded, right, 46, rightWidth, 44, false) // BS_MULTILINE
+	ui.login = app.control("BUTTON", "Windows ログイン時に自動起動", checkbox|0x2000,
+		idStartup, right, 93, rightWidth, 42, false)
+
+	app.control("STATIC", "表示", 0, 0, right, 150, rightWidth, 24, true)
+	app.control("STATIC", "フォント", 0, 0, right, 180, rightWidth, 22, false)
+	ui.fontBox = app.control("COMBOBOX", "", combo, idFont, right, 203, rightWidth, 180, false)
+	app.control("STATIC", "文字サイズ", 0, 0, right, 239, rightWidth, 22, false)
+	ui.sizeBox = app.control("COMBOBOX", "", combo, idFontSize, right, 262, 104, 180, false)
+
+	app.control("STATIC", "設定ファイル", 0, 0, right, 314, rightWidth, 24, true)
+	app.control("BUTTON", "インポート", 0x10000, idImport, right, 343, 128, 32, false)
+	app.control("BUTTON", "エクスポート", 0x10000, idExport, right+140, 343, 128, 32, false)
+	app.buildAppearanceChoices()
+	app.applyAppearance()
 	app.refreshSettings()
+}
+
+func (app *application) buildAppearanceChoices() {
+	ui := &app.ui
+	ui.fontChoices = append([]string{""}, availableFonts(app.window)...)
+	for _, font := range ui.fontChoices {
+		label := font
+		if label == "" {
+			label = "Windows 標準"
+		}
+		addChoice(ui.fontBox, label)
+	}
+	for _, size := range appearanceSizes {
+		addChoice(ui.sizeBox, strconv.Itoa(size)+" pt")
+	}
+	index := ui.fontIndex()
+	ui.appearance.Font = ui.fontChoices[index]
+	app.restoreAppearanceChoice(idFont)
+	app.restoreAppearanceChoice(idFontSize)
+}
+
+func addChoice(combo uintptr, label string) {
+	sendMessage.Call(combo, cbAddString, 0, uintptr(unsafe.Pointer(wide(label))))
+}
+
+func (app *application) applyAppearance() {
+	ui := &app.ui
+	font := ui.appearance.createFont(ui.dpi, false)
+	bold := ui.appearance.createFont(ui.dpi, true)
+	stock := stockGUIFont()
+	for _, control := range ui.controls {
+		selected := font
+		if control.heading && bold != 0 {
+			selected = bold
+		}
+		if selected == 0 {
+			selected = stock
+		}
+		sendMessage.Call(control.handle, 0x0030, selected, 1) // WM_SETFONT
+	}
+	ui.releaseFonts()
+	ui.font, ui.boldFont = font, bold
+}
+
+func (ui *settingsUI) releaseFonts() {
+	deleteFont(ui.font)
+	deleteFont(ui.boldFont)
+}
+
+func (app *application) layoutSettings() {
+	ui := &app.ui
+	width, height := ui.windowSize()
+	setPosition := user32.NewProc("SetWindowPos")
+	setPosition.Call(app.window, 0, 0, 0, width, height, 0x16) // SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE
+	moveWindow := user32.NewProc("MoveWindow")
+	for _, control := range ui.controls {
+		moveWindow.Call(control.handle, ui.scale(control.x), ui.vertical(control.y),
+			ui.scale(control.width), ui.vertical(control.height), 1)
+	}
+	app.positionSiteNote(len(ui.site.Rules()))
 }
 
 func (app *application) refreshSettings() {
@@ -105,24 +240,32 @@ func (app *application) showSite(site core.Site) {
 	for i, button := range ui.siteButtons {
 		check(button, i == int(site))
 	}
-	for _, control := range ui.siteControls {
-		destroyWindow.Call(control)
+	setText := user32.NewProc("SetWindowTextW")
+	rules := site.Rules()
+	for i, button := range ui.ruleButtons {
+		if i >= len(rules) {
+			showWindow.Call(button, 0)
+			continue
+		}
+		setText.Call(button, uintptr(unsafe.Pointer(wide(rules[i].Label))))
+		check(button, app.settings.Removes(site, rules[i]))
+		showWindow.Call(button, 5)
 	}
-	ui.siteControls = ui.siteControls[:0]
-	var y int32 = 136
-	for i, rule := range site.Rules() {
-		child := app.control("BUTTON", rule.Label, 0x10003, firstRule+i, 24, y, 390, 24)
-		check(child, app.settings.Removes(site, rule))
-		ui.siteControls = append(ui.siteControls, child)
-		y += 24
-	}
-	unknown := app.control("BUTTON", "リストにないパラメータも削除する", 0x10003, idUnknown, 24, y, 390, 24)
-	check(unknown, app.settings.RemovesUnknown(site))
-	ui.siteControls = append(ui.siteControls, unknown)
+	check(ui.unknown, app.settings.RemovesUnknown(site))
+	app.positionSiteNote(len(rules))
+	var noteVisibility uintptr
 	if site == core.YouTube {
-		ui.siteControls = append(ui.siteControls,
-			app.control("STATIC", "動画IDとプレイリスト自体のIDは常に保持", 0, 0, 24, y+28, 390, 24))
+		noteVisibility = 5 // SW_SHOW
 	}
+	showWindow.Call(ui.note, noteVisibility)
+}
+
+func (app *application) positionSiteNote(ruleCount int) {
+	ui := &app.ui
+	y := rulesTop + int32(ruleCount)*ruleHeight
+	moveWindow := user32.NewProc("MoveWindow")
+	moveWindow.Call(ui.unknown, ui.scale(rulesLeft), ui.vertical(y), ui.scale(rulesWidth), ui.vertical(ruleHeight), 1)
+	moveWindow.Call(ui.note, ui.scale(rulesLeft), ui.vertical(y+ruleHeight+8), ui.scale(rulesWidth), ui.vertical(26), 1)
 }
 
 func check(button uintptr, checked bool) {
@@ -137,6 +280,10 @@ func boolArg(value bool) uintptr {
 }
 
 func (app *application) settingsCommand(id, notification int, control uintptr) {
+	if (id == idFont || id == idFontSize) && control != 0 {
+		app.appearanceCommand(id, notification)
+		return
+	}
 	if notification != 0 || control == 0 {
 		return
 	}
@@ -169,6 +316,85 @@ func (app *application) settingsCommand(id, notification int, control uintptr) {
 	}
 }
 
+func (app *application) appearanceCommand(id, notification int) {
+	dropdown := &app.ui.dropdowns[id-idFont]
+	switch notification {
+	case 1: // CBN_SELCHANGE
+		if !dropdown.open {
+			app.saveAppearanceSelection(id)
+		}
+	case 7: // CBN_DROPDOWN
+		*dropdown = appearanceDropdown{open: true}
+	case 8: // CBN_CLOSEUP
+		// Wait until the combo box has finished sending selection notifications.
+		postMessage.Call(app.window, wmAppearanceDone, uintptr(id), 0)
+	case 9: // CBN_SELENDOK
+		dropdown.accepted = true
+	case 10: // CBN_SELENDCANCEL
+		dropdown.accepted = false
+	}
+}
+
+func (app *application) finishAppearanceSelection(id int) {
+	if id != idFont && id != idFontSize {
+		return
+	}
+	dropdown := &app.ui.dropdowns[id-idFont]
+	dropdown.open = false
+	if dropdown.accepted {
+		app.saveAppearanceSelection(id)
+	} else {
+		app.restoreAppearanceChoice(id)
+	}
+}
+
+func (app *application) saveAppearanceSelection(id int) {
+	ui := &app.ui
+	next := ui.appearance
+	if id == idFont {
+		index, _, _ := sendMessage.Call(ui.fontBox, cbGetCurSel, 0, 0)
+		if index >= uintptr(len(ui.fontChoices)) {
+			return
+		}
+		next.Font = ui.fontChoices[index]
+	} else {
+		index, _, _ := sendMessage.Call(ui.sizeBox, cbGetCurSel, 0, 0)
+		if index >= uintptr(len(appearanceSizes)) {
+			return
+		}
+		next.Size = appearanceSizes[index]
+	}
+	if next == ui.appearance {
+		return
+	}
+	if err := writeAppearance(ui.appearanceFile, next); err != nil {
+		app.restoreAppearanceChoice(id)
+		errorBox(app.window, "表示設定を保存できませんでした。", err)
+		return
+	}
+	sizeChanged := next.Size != ui.appearance.Size
+	ui.appearance = next
+	app.applyAppearance()
+	if sizeChanged {
+		app.layoutSettings()
+	}
+}
+
+func (app *application) restoreAppearanceChoice(id int) {
+	ui := &app.ui
+	if id == idFont {
+		sendMessage.Call(ui.fontBox, cbSetCurSel, uintptr(ui.fontIndex()), 0)
+	} else {
+		sendMessage.Call(ui.sizeBox, cbSetCurSel, uintptr(slices.Index(appearanceSizes[:], ui.appearance.Size)), 0)
+	}
+}
+
+func (ui *settingsUI) fontIndex() int {
+	return max(0, slices.IndexFunc(ui.fontChoices, func(name string) bool {
+		return strings.EqualFold(name, ui.appearance.Font)
+	}))
+}
+
 func (app *application) saveSettings(next core.Settings) error {
 	if err := writeSettings(app.settingsFile, next); err != nil {
 		return err
@@ -191,12 +417,16 @@ func readSettings(path string) (core.Settings, error) {
 }
 
 func writeSettings(path string, settings core.Settings) error {
+	return writeSettingsData(path, core.EncodeSettings(settings))
+}
+
+func writeSettingsData(path string, data []byte) error {
 	file, err := os.CreateTemp(filepath.Dir(path), ".clipclean-*.json")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(file.Name())
-	_, writeErr := file.Write(core.EncodeSettings(settings))
+	_, writeErr := file.Write(data)
 	if err := errors.Join(writeErr, file.Close()); err != nil {
 		return err
 	}
