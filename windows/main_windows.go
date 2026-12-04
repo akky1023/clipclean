@@ -187,6 +187,8 @@ func run() error {
 }
 
 func (app *application) open() error {
+	controls := struct{ size, classes uint32 }{8, 0x4000} // ICC_STANDARD_CLASSES
+	windows.NewLazySystemDLL("comctl32.dll").NewProc("InitCommonControlsEx").Call(uintptr(unsafe.Pointer(&controls)))
 	user32.NewProc("SetProcessDPIAware").Call()
 	app.instance, _, _ = kernel32.NewProc("GetModuleHandleW").Call(0)
 	app.taskbarCreated, _, _ = registerMessage.Call(uintptr(unsafe.Pointer(wide("TaskbarCreated"))))
@@ -197,7 +199,7 @@ func (app *application) open() error {
 	cursor, _, _ := user32.NewProc("LoadCursorW").Call(0, 32512) // IDC_ARROW
 	class := windowClass{
 		callback: windowCallback, instance: app.instance, icon: icon, smallIcon: icon,
-		cursor: cursor, background: 16, className: wide("ClipClean.Settings"),
+		cursor: cursor, background: 6, className: wide("ClipClean.Settings"), // COLOR_WINDOW + 1
 	}
 	class.size = uint32(unsafe.Sizeof(class))
 	if result, _, err := user32.NewProc("RegisterClassExW").Call(uintptr(unsafe.Pointer(&class))); result == 0 {
