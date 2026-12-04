@@ -21,6 +21,9 @@ const (
 	wmContextMenu     = 0x007b
 	wmClipboardUpdate = 0x031d
 	wmTray            = 0x8001
+	wmColorButton     = 0x0135
+	wmColorStatic     = 0x0138
+	colorWindow       = 5
 
 	idSettings = 101
 	idPause    = 102
@@ -39,6 +42,9 @@ var (
 	destroyWindow       = user32.NewProc("DestroyWindow")
 	postMessage         = user32.NewProc("PostMessageW")
 	registerMessage     = user32.NewProc("RegisterWindowMessageW")
+	getSystemColor      = user32.NewProc("GetSysColor")
+	getSystemColorBrush = user32.NewProc("GetSysColorBrush")
+	setBackgroundColor  = gdi32.NewProc("SetBkColor")
 	notifyIcon          = shell32.NewProc("Shell_NotifyIconW")
 	windowCallback      = syscall.NewCallback(windowProc)
 	active              *application
@@ -199,7 +205,7 @@ func (app *application) open() error {
 	cursor, _, _ := user32.NewProc("LoadCursorW").Call(0, 32512) // IDC_ARROW
 	class := windowClass{
 		callback: windowCallback, instance: app.instance, icon: icon, smallIcon: icon,
-		cursor: cursor, background: 6, className: wide("ClipClean.Settings"), // COLOR_WINDOW + 1
+		cursor: cursor, background: colorWindow + 1, className: wide("ClipClean.Settings"),
 	}
 	class.size = uint32(unsafe.Sizeof(class))
 	if result, _, err := user32.NewProc("RegisterClassExW").Call(uintptr(unsafe.Pointer(&class))); result == 0 {
@@ -297,6 +303,13 @@ func windowProc(window uintptr, msg uint32, wparam, lparam uintptr) uintptr {
 		case wmCommand:
 			app.settingsCommand(int(wparam&0xffff), int(wparam>>16), lparam)
 			return 0
+		case wmColorButton, wmColorStatic:
+			// Keep the control's system text colors and match the window background.
+			defWindowProc.Call(window, uintptr(msg), wparam, lparam)
+			color, _, _ := getSystemColor.Call(colorWindow)
+			setBackgroundColor.Call(wparam, color)
+			brush, _, _ := getSystemColorBrush.Call(colorWindow)
+			return brush
 		case wmClipboardUpdate:
 			app.monitor.update(window, true, app.paused, app.settings)
 			return 0
