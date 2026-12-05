@@ -41,6 +41,18 @@ func defaultHostPattern(host string) string {
 	return `/(?i:^https?://` + regexp.QuoteMeta(host) + `)(?::[0-9]*)?(?:[/?#]|$)/`
 }
 
+// DefaultHostLabel returns the hostname for an exact built-in URL pattern.
+func DefaultHostLabel(site Site, entry string) string {
+	if validDefaultSite(site) {
+		for _, host := range defaultHosts[site] {
+			if entry == defaultHostPattern(host) {
+				return host
+			}
+		}
+	}
+	return entry
+}
+
 func buildDefaultHosts() [siteCount][]string {
 	var hosts [siteCount][]string
 	for i, bases := range defaultHostBases {

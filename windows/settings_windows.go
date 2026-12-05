@@ -54,7 +54,8 @@ const (
 	idRegexHelp     = 218
 	idRegexHelpBack = 219
 	idChipScroll    = 220
-	firstChip       = 221
+	idHostsSummary  = 221
+	firstChip       = 222
 	wmStartupDone   = 0x8002
 	wmDropdownDone  = 0x8003
 )
@@ -183,9 +184,9 @@ func (app *application) buildRulesPage() {
 	ui := &app.ui
 	ui.preferencesButton = app.control("BUTTON", "設定", push, idPreferences, mainWidth-pageMargin-88, 16, 88, 32, false)
 	app.buildSiteList()
-	ui.note = app.control("STATIC", "動画IDとプレイリスト自体のIDは常に保持", 0, 0,
-		rulesLeft, 341, rulesWidth, 23, false)
 	app.buildServiceControls()
+	ui.note = app.control("STATIC", "動画IDとプレイリスト自体のIDは常に保持", 0, 0,
+		rulesLeft, 326, rulesWidth, 23, false)
 	app.buildChipPanel()
 }
 

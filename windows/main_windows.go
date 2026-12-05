@@ -303,6 +303,7 @@ func windowProc(window uintptr, msg uint32, wparam, lparam uintptr) uintptr {
 			}
 			return 0
 		case wmClose:
+			app.stopChipAnimation()
 			showWindow.Call(window, 0)
 			return 0
 		case wmDestroy:
@@ -329,6 +330,10 @@ func windowProc(window uintptr, msg uint32, wparam, lparam uintptr) uintptr {
 				app.drawSiteListRow(lparam)
 				return 1
 			}
+			if wparam == idHostsSummary && lparam != 0 {
+				app.drawServiceHosts(lparam)
+				return 1
+			}
 			if wparam >= firstChip && wparam < uintptr(firstChip+len(app.ui.chips.buttons)) && lparam != 0 {
 				app.drawChip(lparam, int(wparam)-firstChip)
 				return 1
@@ -344,6 +349,7 @@ func windowProc(window uintptr, msg uint32, wparam, lparam uintptr) uintptr {
 			}
 		case wmSettingChange, wmSystemColor, wmThemeChange:
 			if app.ui.ready {
+				app.stopChipAnimation()
 				app.refreshTheme()
 			}
 		case wmEraseBackground:
@@ -371,8 +377,14 @@ func windowProc(window uintptr, msg uint32, wparam, lparam uintptr) uintptr {
 			app.monitor.update(window, true, app.paused, app.settings)
 			return 0
 		case wmTimer:
-			if wparam == clipboardTimer {
+			switch wparam {
+			case clipboardTimer:
 				app.monitor.update(window, false, app.paused, app.settings)
+				return 0
+			case chipAnimationTimer:
+				if app.ui.chips.animatedChip != 0 {
+					app.advanceChipAnimation()
+				}
 				return 0
 			}
 		case uint32(app.taskbarCreated):

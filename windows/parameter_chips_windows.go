@@ -2,6 +2,7 @@ package main
 
 import (
 	"slices"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -14,12 +15,17 @@ const (
 	chipMinWidth    = 52
 	chipScrollWidth = 18
 	chipAreaWidth   = rulesWidth - chipScrollWidth - chipGap
-	chipTop         = 134
+	chipTop         = 112
 	chipMaxRows     = 6
 
 	wmVScroll    = 0x0115
 	wmMouseWheel = 0x020a
+
+	chipAnimationTimer    = 2
+	chipAnimationDuration = 220 * time.Millisecond
 )
+
+var invalidateChip = user32.NewProc("InvalidateRect")
 
 type parameterChip struct {
 	index        int // -1 represents unlisted parameters.
@@ -49,6 +55,8 @@ type chipPanel struct {
 	scroll, tips uintptr
 	rows         []chipRow
 	offset       int
+	animatedChip uintptr
+	animationAt  time.Time
 }
 
 type chipScrollInfo struct {
@@ -118,6 +126,7 @@ func (app *application) refreshChipPanel() {
 	ui := &app.ui
 	panel := &ui.chips
 	if !ui.showsChips() {
+		app.stopChipAnimation()
 		panel.hide(app.window)
 		return
 	}
@@ -194,6 +203,8 @@ func (panel *chipPanel) hide(owner uintptr) {
 }
 
 func (app *application) renderChipPanel() {
+	// Reflow reuses button windows for different parameters.
+	app.stopChipAnimation()
 	ui := &app.ui
 	panel := &ui.chips
 	panel.offset = min(max(0, panel.offset), max(0, len(panel.rows)-chipMaxRows))
@@ -230,7 +241,7 @@ func (app *application) renderChipPanel() {
 			panel.setTooltip(app.window, button, chip.detail)
 			move.Call(button.window, ui.scale(rulesLeft)+uintptr(chip.x), y, uintptr(chip.width), ui.vertical(chipHeight), 1)
 			showWindow.Call(button.window, 5)
-			user32.NewProc("InvalidateRect").Call(button.window, 0, 0)
+			invalidateChip.Call(button.window, 0, 0)
 		}
 	}
 	for i := nextButton; i < len(panel.buttons); i++ {
@@ -283,8 +294,42 @@ func (app *application) toggleChip(buttonIndex int) {
 	for _, button := range panel.buttons {
 		if visible, _, _ := user32.NewProc("IsWindowVisible").Call(button.window); visible != 0 && button.chip.index == chip.index {
 			user32.NewProc("SetFocus").Call(button.window)
+			app.startChipAnimation(button.window)
 			break
 		}
+	}
+}
+
+func (app *application) startChipAnimation(window uintptr) {
+	const spiGetClientAreaAnimation = 0x1042
+	var enabled int32
+	ok, _, _ := user32.NewProc("SystemParametersInfoW").Call(spiGetClientAreaAnimation, 0, uintptr(unsafe.Pointer(&enabled)), 0)
+	if ok == 0 || enabled == 0 || highContrastEnabled() {
+		return
+	}
+	if timer, _, _ := setTimer.Call(app.window, chipAnimationTimer, 16, 0); timer != 0 {
+		panel := &app.ui.chips
+		panel.animatedChip = window
+		panel.animationAt = time.Now()
+		invalidateChip.Call(window, 0, 0)
+	}
+}
+
+func (app *application) advanceChipAnimation() {
+	panel := &app.ui.chips
+	if time.Since(panel.animationAt) >= chipAnimationDuration {
+		app.stopChipAnimation()
+	} else {
+		invalidateChip.Call(panel.animatedChip, 0, 0)
+	}
+}
+
+func (app *application) stopChipAnimation() {
+	panel := &app.ui.chips
+	if panel.animatedChip != 0 {
+		killTimer.Call(app.window, chipAnimationTimer)
+		invalidateChip.Call(panel.animatedChip, 0, 0)
+		panel.animatedChip = 0
 	}
 }
 
@@ -335,7 +380,9 @@ func (app *application) wheelChips(wparam, lparam uintptr) bool {
 }
 
 func (app *application) drawChip(address uintptr, buttonIndex int) {
-	button := app.ui.chips.buttons[buttonIndex]
+	ui := &app.ui
+	panel := &ui.chips
+	button := panel.buttons[buttonIndex]
 	var item siteListDrawItem
 	readDrawItem.Call(uintptr(unsafe.Pointer(&item)), address, unsafe.Sizeof(item))
 	saved, _, _ := saveDC.Call(item.dc)
@@ -347,46 +394,64 @@ func (app *application) drawChip(address uintptr, buttonIndex int) {
 	const pressed, focused, hot, noFocus = 0x1, 0x10, 0x40, 0x200
 	const windowTextColor, highlight, highlightText = 8, 13, 14
 	fillIndex, lineIndex, textIndex := uintptr(colorWindow), uintptr(16), uintptr(windowTextColor)
-	if button.chip.removed || item.state&(pressed|hot) != 0 {
+	if button.chip.removed {
 		fillIndex, lineIndex, textIndex = highlight, highlight, highlightText
 	}
 	brush, _, _ := getSystemColorBrush.Call(colorWindow)
 	fill, _, _ := getSystemColor.Call(fillIndex)
 	line, _, _ := getSystemColor.Call(lineIndex)
 	ink, _, _ := getSystemColor.Call(textIndex)
-	if app.ui.dark {
+	if ui.dark {
 		brush = darkThemeBrush
 		if fillIndex == colorWindow {
 			fill, line, ink = darkInputColor, 0x00707070, darkTextColor
 		}
 	}
+	penWidth := uintptr(1)
+	if item.state&(pressed|hot) != 0 {
+		penWidth = ui.scale(2)
+		if !button.chip.removed {
+			line, _, _ = getSystemColor.Call(highlight)
+		}
+	}
 	fillRect.Call(item.dc, uintptr(unsafe.Pointer(&item.bounds)), brush)
 	shapeBrush, _, _ := gdi32.NewProc("CreateSolidBrush").Call(fill)
-	pen, _, _ := gdi32.NewProc("CreatePen").Call(0, 1, line)
+	pen, _, _ := gdi32.NewProc("CreatePen").Call(0, penWidth, line)
 	previousBrush, _, _ := selectGDIFont.Call(item.dc, shapeBrush)
 	previousPen, _, _ := selectGDIFont.Call(item.dc, pen)
-	radius := app.ui.scale(20)
+	radius := ui.scale(20)
 	b := item.bounds
+	if panel.animatedChip == button.window {
+		remaining := max(0, 1-float64(time.Since(panel.animationAt))/float64(chipAnimationDuration))
+		eased := remaining * remaining
+		insetX := int32(float64(ui.scale(7))*eased + 0.5)
+		insetY := int32(float64(ui.scale(4))*eased + 0.5)
+		b.left += insetX
+		b.right -= insetX
+		b.top += insetY
+		b.bottom -= insetY
+	}
 	gdi32.NewProc("RoundRect").Call(item.dc, uintptr(b.left), uintptr(b.top), uintptr(b.right), uintptr(b.bottom), radius, radius)
 	selectGDIFont.Call(item.dc, previousBrush)
 	selectGDIFont.Call(item.dc, previousPen)
 	gdi32.NewProc("DeleteObject").Call(shapeBrush)
 	gdi32.NewProc("DeleteObject").Call(pen)
 
-	font := app.ui.font
+	font := ui.font
 	if font == 0 {
 		font = stockGUIFont()
 	}
 	selectGDIFont.Call(item.dc, font)
 	setTextColor.Call(item.dc, ink)
 	setBkMode.Call(item.dc, 1) // TRANSPARENT
-	b.left += int32(app.ui.scale(9))
-	b.right -= int32(app.ui.scale(9))
+	b = item.bounds
+	b.left += int32(ui.scale(9))
+	b.right -= int32(ui.scale(9))
 	drawText.Call(item.dc, uintptr(unsafe.Pointer(wide(button.chip.name))), ^uintptr(0), uintptr(unsafe.Pointer(&b)),
 		0x8825) // DT_END_ELLIPSIS | DT_NOPREFIX | DT_SINGLELINE | DT_VCENTER | DT_CENTER
 	if item.state&(focused|noFocus) == focused {
-		b.top += int32(app.ui.scale(3))
-		b.bottom -= int32(app.ui.scale(3))
+		b.top += int32(ui.scale(3))
+		b.bottom -= int32(ui.scale(3))
 		drawFocusRect.Call(item.dc, uintptr(unsafe.Pointer(&b)))
 	}
 }

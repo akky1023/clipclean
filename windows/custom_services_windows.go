@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"strings"
 	"unsafe"
 
@@ -12,7 +13,6 @@ const (
 	serviceEditStyle  = 0x810000                    // WS_TABSTOP | WS_BORDER
 	serviceTextStyle  = serviceEditStyle | 0x0080   // ES_AUTOHSCROLL
 	serviceLinesStyle = serviceEditStyle | 0x201044 // WS_VSCROLL | ES_WANTRETURN | ES_AUTOVSCROLL | ES_MULTILINE
-	serviceViewStyle  = serviceEditStyle | 0x200804 // WS_VSCROLL | ES_READONLY | ES_MULTILINE
 	editLimitText     = 0x00c5
 	staticNoPrefix    = 0x0080                  // SS_NOPREFIX
 	staticEllipsis    = staticNoPrefix | 0x4000 // SS_ENDELLIPSIS
@@ -20,17 +20,20 @@ const (
 
 func (app *application) buildServiceControls() {
 	ui := &app.ui
-	ui.addService = app.control("BUTTON", "サービスを追加", push, idAddService, pageMargin, 350, 158, 32, false)
+	const actionsTop = siteListTop + siteListHeight + 8
+	const actionWidth = (siteListWidth - 8) / 2
+	edit := app.control("BUTTON", "編集", push, idEditService, pageMargin, actionsTop, actionWidth, 30, false)
+	drop := app.control("BUTTON", "削除", push, idDropService, pageMargin+actionWidth+8, actionsTop, actionWidth, 30, false)
+	ui.addService = app.control("BUTTON", "サービスを追加", push, idAddService, pageMargin, actionsTop+38, siteListWidth, 32, false)
 	ui.noServices = app.control("STATIC", "サービスを追加してください。", 0, 0, rulesLeft, 63, rulesWidth, 24, false)
 
 	ui.serviceTitle = app.control("STATIC", "", staticEllipsis, 0, rulesLeft, 24, 288, 28, true)
-	ui.serviceHostsText = app.control("EDIT", "", serviceViewStyle, 0, rulesLeft, 83, rulesWidth, 47, false)
+	ui.serviceHostsText = app.control("STATIC", "", 0x000d, idHostsSummary, rulesLeft, 81, rulesWidth, 24, false) // SS_OWNERDRAW
 	ui.serviceView = []uintptr{
+		edit, drop,
 		ui.serviceTitle,
 		app.control("STATIC", "対象のホスト", 0, 0, rulesLeft, 58, rulesWidth, 24, true),
 		ui.serviceHostsText,
-		app.control("BUTTON", "編集", push, idEditService, rulesLeft, 367, 108, 30, false),
-		app.control("BUTTON", "削除", push, idDropService, rulesLeft+120, 367, 108, 30, false),
 	}
 
 	ui.serviceEditor = []uintptr{
@@ -113,11 +116,65 @@ func (app *application) showSelectedService() {
 	if selected {
 		setText := user32.NewProc("SetWindowTextW")
 		setText.Call(ui.serviceTitle, uintptr(unsafe.Pointer(wide(service.Name))))
-		setText.Call(ui.serviceHostsText, uintptr(unsafe.Pointer(wide(strings.Join(service.HostList(), "\r\n")))))
+		host, suffix := serviceHostSummary(ui.site, service)
+		setText.Call(ui.serviceHostsText, uintptr(unsafe.Pointer(wide(host+suffix))))
 	}
 	showWindow.Call(ui.note, 5*boolArg(selected && ui.site == core.YouTube && ui.showsChips()))
 	app.showServiceControls(selected)
 	app.refreshChipPanel()
+}
+
+func serviceHostSummary(site core.Site, service core.CustomService) (host, suffix string) {
+	host = core.DefaultHostLabel(site, service.Host)
+	if count := len(service.AdditionalHosts); count > 0 {
+		suffix = fmt.Sprintf(" 他%d個", count)
+	}
+	return host, suffix
+}
+
+func (app *application) drawServiceHosts(address uintptr) {
+	service, selected := app.selectedService()
+	if !selected {
+		return
+	}
+	var item siteListDrawItem
+	readDrawItem.Call(uintptr(unsafe.Pointer(&item)), address, unsafe.Sizeof(item))
+	saved, _, _ := saveDC.Call(item.dc)
+	if saved == 0 {
+		return
+	}
+	defer restoreDC.Call(item.dc, saved)
+
+	brush, _, _ := getSystemColorBrush.Call(colorWindow)
+	ink, _, _ := getSystemColor.Call(8) // COLOR_WINDOWTEXT
+	if app.ui.dark {
+		brush, ink = darkThemeBrush, darkTextColor
+	}
+	fillRect.Call(item.dc, uintptr(unsafe.Pointer(&item.bounds)), brush)
+	setTextColor.Call(item.dc, ink)
+	setBkMode.Call(item.dc, 1) // TRANSPARENT
+	font := app.ui.font
+	if font == 0 {
+		font = stockGUIFont()
+	}
+	selectGDIFont.Call(item.dc, font)
+
+	const textFlags = 0x0824 // DT_NOPREFIX | DT_SINGLELINE | DT_VCENTER
+	hostLabel, suffix := serviceHostSummary(app.ui.site, service)
+	host := wide(hostLabel)
+	bounds := item.bounds
+	if suffix != "" {
+		var hostBounds, suffixBounds rect
+		suffixText := wide(suffix)
+		drawText.Call(item.dc, uintptr(unsafe.Pointer(host)), ^uintptr(0), uintptr(unsafe.Pointer(&hostBounds)), textFlags|0x400) // DT_CALCRECT
+		drawText.Call(item.dc, uintptr(unsafe.Pointer(suffixText)), ^uintptr(0), uintptr(unsafe.Pointer(&suffixBounds)), textFlags|0x400)
+		suffixStart := min(bounds.left+hostBounds.right, bounds.right-suffixBounds.right)
+		suffixArea := bounds
+		suffixArea.left = suffixStart
+		drawText.Call(item.dc, uintptr(unsafe.Pointer(suffixText)), ^uintptr(0), uintptr(unsafe.Pointer(&suffixArea)), textFlags)
+		bounds.right = suffixStart
+	}
+	drawText.Call(item.dc, uintptr(unsafe.Pointer(host)), ^uintptr(0), uintptr(unsafe.Pointer(&bounds)), textFlags|0x8000) // DT_END_ELLIPSIS
 }
 
 func (app *application) beginServiceEdit(add bool) {

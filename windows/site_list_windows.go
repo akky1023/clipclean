@@ -10,7 +10,10 @@ import (
 )
 
 const (
-	siteRowHeight      = 34
+	siteRowHeight      = 26
+	siteListWidth      = 158
+	siteListTop        = 60
+	siteListHeight     = 238
 	lbAddString        = 0x0180
 	lbResetContent     = 0x0184
 	lbSetCurSel        = 0x0186
@@ -47,11 +50,10 @@ type siteListDrawItem struct {
 
 func (app *application) buildSiteList() {
 	ui := &app.ui
-	const width = 158
 	const listStyle = 0x210151 // WS_VSCROLL | WS_TABSTOP | LBS_NOINTEGRALHEIGHT | LBS_HASSTRINGS | LBS_OWNERDRAWFIXED | LBS_NOTIFY
-	app.control("STATIC", "サービス", 0, 0, pageMargin, 24, width, 24, true)
-	ui.siteList = app.control("LISTBOX", "", listStyle, idSiteSelector, pageMargin, 60,
-		width, 282, false)
+	app.control("STATIC", "サービス", 0, 0, pageMargin, 24, siteListWidth, 24, true)
+	ui.siteList = app.control("LISTBOX", "", listStyle, idSiteSelector, pageMargin, siteListTop,
+		siteListWidth, siteListHeight, false)
 	app.refreshSiteList()
 }
 
