@@ -116,8 +116,13 @@ func (app *application) showWindowPage(preferences bool) {
 		app.buildSettings()
 		app.ui.ready = true
 	}
+	minimized, _, _ := user32.NewProc("IsIconic").Call(app.window)
 	app.showPreferences(preferences)
 	showWindow.Call(app.window, 9) // SW_RESTORE
+	if minimized != 0 {
+		// Restoring reapplies the previous window size.
+		app.resizeSettingsWindow()
+	}
 	setForegroundWindow.Call(app.window)
 	app.focusPageNavigation()
 }
@@ -294,6 +299,9 @@ func (ui *settingsUI) releaseFonts() {
 }
 
 func (app *application) resizeSettingsWindow() {
+	if minimized, _, _ := user32.NewProc("IsIconic").Call(app.window); minimized != 0 {
+		return
+	}
 	width, height := app.ui.windowSize()
 	setPosition := user32.NewProc("SetWindowPos")
 	setPosition.Call(app.window, 0, 0, 0, width, height, 0x16) // SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE
