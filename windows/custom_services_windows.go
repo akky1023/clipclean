@@ -23,16 +23,13 @@ func (app *application) buildCustomServiceControls() {
 	ui.addService = app.control("BUTTON", "サービスを追加", push, idAddService, pageMargin, 350, 158, 32, false)
 
 	ui.customTitle = app.control("STATIC", "", staticEllipsis, 0, rulesLeft, 24, 288, 28, true)
-	ui.customHostText = app.control("EDIT", "", serviceViewStyle, 0, rulesLeft, 93, rulesWidth, 63, false)
-	ui.customKeysText = app.control("EDIT", "", serviceViewStyle, 0, rulesLeft, 193, rulesWidth, 90, false)
+	ui.customHostText = app.control("EDIT", "", serviceViewStyle, 0, rulesLeft, 83, rulesWidth, 47, false)
 	ui.customView = []uintptr{
 		ui.customTitle,
-		app.control("STATIC", "対象のホスト", 0, 0, rulesLeft, 65, rulesWidth, 24, true),
+		app.control("STATIC", "対象のホスト", 0, 0, rulesLeft, 58, rulesWidth, 24, true),
 		ui.customHostText,
-		app.control("STATIC", "削除するパラメータ", 0, 0, rulesLeft, 165, rulesWidth, 24, true),
-		ui.customKeysText,
-		app.control("BUTTON", "編集", push, idEditService, rulesLeft, 308, 108, 32, false),
-		app.control("BUTTON", "削除", push, idDropService, rulesLeft+120, 308, 108, 32, false),
+		app.control("BUTTON", "編集", push, idEditService, rulesLeft, 352, 108, 32, false),
+		app.control("BUTTON", "削除", push, idDropService, rulesLeft+120, 352, 108, 32, false),
 	}
 
 	ui.customEditor = []uintptr{
@@ -103,20 +100,18 @@ func (app *application) showCustomService(index int) {
 		return
 	}
 	ui := &app.ui
+	if ui.customIndex != index {
+		ui.chips.offset = 0
+	}
 	ui.customIndex = index
 	ui.selectCustomListRow(index)
-	showWindow.Call(ui.rulesTitle, 0)
 	service := app.settings.CustomService(index)
 	setText := user32.NewProc("SetWindowTextW")
 	setText.Call(ui.customTitle, uintptr(unsafe.Pointer(wide(service.Name))))
 	setText.Call(ui.customHostText, uintptr(unsafe.Pointer(wide(strings.Join(service.HostList(), "\r\n")))))
-	setText.Call(ui.customKeysText, uintptr(unsafe.Pointer(wide(strings.Join(service.ParameterEntries(), "\r\n")))))
-	for _, button := range ui.ruleButtons {
-		showWindow.Call(button, 0)
-	}
-	app.showUnknownOption(service.RemoveUnknown)
 	showWindow.Call(ui.note, 0)
 	app.showCustomServiceControls(true)
+	app.refreshChipPanel()
 }
 
 func (app *application) beginCustomServiceEdit(index int) {
@@ -140,12 +135,8 @@ func (app *application) beginCustomServiceEdit(index int) {
 	setText.Call(ui.customHost, uintptr(unsafe.Pointer(wide(host))))
 	setText.Call(ui.customKeys, uintptr(unsafe.Pointer(wide(keys))))
 	user32.NewProc("EnableWindow").Call(ui.siteList, 0)
-	for _, button := range ui.ruleButtons {
-		showWindow.Call(button, 0)
-	}
-	app.showUnknownOption(false)
 	showWindow.Call(ui.note, 0)
-	showWindow.Call(ui.rulesTitle, 0)
+	app.refreshChipPanel()
 	app.showCustomServiceControls(ui.customIndex >= 0)
 	user32.NewProc("SetFocus").Call(ui.customName)
 }

@@ -179,3 +179,87 @@ func TestRemoveUnknownPerCustomService(t *testing.T) {
 		}
 	}
 }
+
+func TestCustomServiceParameterRemovalState(t *testing.T) {
+	settings, err := (Settings{}).WithCustomService(-1, "Example", "example.com", "ref utm_*\nregex: track_[0-9]+")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 3 {
+		if !settings.CustomService(0).ParameterRemoved(i) {
+			t.Fatalf("legacy parameter %d should remove by default", i)
+		}
+	}
+	legacy := EncodeSettings(settings)
+	if bytes.Contains(legacy, []byte("disabledParameters")) {
+		t.Fatal("legacy output unexpectedly includes disabled parameters")
+	}
+	for _, i := range []int{0, 1, 2} {
+		settings, err = settings.WithCustomServiceParameterRemoved(0, i, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	settings, err = settings.WithCustomServiceRemovedUnknown(0, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := Clean("https://example.com/?ref=1&utm_source=2&track_12=3&other=4", settings).Text; got != "https://example.com/?ref=1&utm_source=2&track_12=3" {
+		t.Fatalf("disabled entries should be retained with RemoveUnknown: %s", got)
+	}
+	encoded := EncodeSettings(settings)
+	decoded, err := DecodeSettings(encoded)
+	if err != nil || !bytes.Equal(EncodeSettings(decoded), encoded) {
+		t.Fatalf("state did not survive JSON round trip: %v", err)
+	}
+	service := decoded.CustomService(0)
+	for i := range 3 {
+		if service.ParameterRemoved(i) {
+			t.Fatalf("parameter %d should be disabled after import", i)
+		}
+	}
+	service.DisabledParameters[0] = "mutated"
+	service.DisabledParameterRegex[0] = "mutated"
+	if decoded.CustomService(0).DisabledParameters[0] != "ref" || decoded.CustomService(0).DisabledParameterRegex[0] != "track_[0-9]+" {
+		t.Fatal("reading the service mutated its stored state")
+	}
+	updated, err := decoded.WithCustomService(0, "Renamed", "example.com", "ref source\nregex: track_[0-9]+")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.CustomService(0).ParameterRemoved(0) || !updated.CustomService(0).ParameterRemoved(1) || updated.CustomService(0).ParameterRemoved(2) {
+		t.Fatal("editor did not preserve retained state or default new entries to removal")
+	}
+	if got := Clean("https://example.com/?ref=1&source=2&track_12=3", decoded).Text; got != "https://example.com/?ref=1&track_12=3" {
+		t.Fatalf("editing modified prior settings snapshot: %s", got)
+	}
+	updated, err = updated.WithCustomServiceParameterRemoved(0, 0, true)
+	if err != nil || !updated.CustomService(0).ParameterRemoved(0) {
+		t.Fatalf("failed to restore removal: %v", err)
+	}
+	for _, invalid := range [][]byte{
+		bytes.Replace(encoded, []byte(`"disabledParameters": [`), []byte(`"disabledParameters": ["missing",`), 1),
+		bytes.Replace(encoded, []byte(`"disabledParameterRegex": [`), []byte(`"disabledParameterRegex": ["missing",`), 1),
+	} {
+		if _, err := DecodeSettings(invalid); err == nil {
+			t.Fatal("accepted disabled entry without a corresponding rule")
+		}
+	}
+	if _, err := updated.WithCustomServiceParameterRemoved(0, 99, false); err == nil {
+		t.Fatal("accepted invalid parameter index")
+	}
+}
+
+func TestDisabledCustomRuleWinsOverOverlappingRule(t *testing.T) {
+	settings, err := (Settings{}).WithCustomService(-1, "Example", "example.com", "ref\nregex: ref|track")
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings, err = settings.WithCustomServiceParameterRemoved(0, 0, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := Clean("https://example.com/?ref=1&track=2&other=3", settings).Text; got != "https://example.com/?ref=1&other=3" {
+		t.Fatalf("disabled exact rule should keep ref despite overlapping regex: %s", got)
+	}
+}

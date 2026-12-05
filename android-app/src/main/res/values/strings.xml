@@ -1,6 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="always_keep_youtube_ids">動画IDとプレイリスト自体のIDは常に保持</string>
+    <string name="remove_parameters">削除するパラメータ</string>
+    <string name="keep_parameters">削除しないパラメータ</string>
+    <string name="other_parameters">他のパラメータ</string>
+    <string name="other_parameters_detail">一覧にないパラメータ</string>
+    <string name="move_to_keep">タップすると削除しないパラメータへ移動</string>
+    <string name="move_to_remove">タップすると削除するパラメータへ移動</string>
+    <string name="close">閉じる</string>
+    <string name="no_parameters">なし</string>
+    <string name="long_press_for_details">長押しで詳細を表示</string>
     <string name="add_custom_service">サービスを追加</string>
     <string name="edit_service">編集</string>
     <string name="delete_service">削除</string>
@@ -20,6 +29,5 @@
     <string name="settings_save_failed">設定を保存できませんでした</string>
     <string name="required_field">入力してください</string>
     <string name="custom_service_hosts">登録済みのホスト名\n%1$s</string>
-    <string name="custom_service_parameters">削除するパラメータ\n%1$s</string>
     <string name="delete_service_confirmation">「%1$s」を削除しますか？</string>
 </resources>

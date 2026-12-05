@@ -38,6 +38,8 @@ func AllowsRemovingUnknown(site int32) bool { return core.Site(site).AllowsRemov
 
 func RuleCount(site int32) int32 { return int32(len(core.Site(site).Rules())) }
 
+func RuleID(site, rule int32) string { return core.Site(site).Rules()[rule].ID }
+
 func RuleLabel(site, rule int32) string { return core.Site(site).Rules()[rule].Label }
 
 func (s *Settings) EmbeddedUrls() bool { return s.value.EmbeddedURLs }
@@ -86,6 +88,18 @@ func (s *Settings) CustomServiceParameters(index int32) string {
 
 func (s *Settings) CustomServiceParameterEntries(index int32) string {
 	return strings.Join(s.value.CustomService(int(index)).ParameterEntries(), "\n")
+}
+
+func (s *Settings) CustomServiceParameterRemoved(index, parameterIndex int32) bool {
+	return s.value.CustomServiceParameterRemoved(int(index), int(parameterIndex))
+}
+
+func (s *Settings) WithCustomServiceParameterRemoved(index, parameterIndex int32, enabled bool) (*Settings, error) {
+	next, err := s.value.WithCustomServiceParameterRemoved(int(index), int(parameterIndex), enabled)
+	if err != nil {
+		return nil, err
+	}
+	return &Settings{next}, nil
 }
 
 func (s *Settings) CustomServiceRemovesUnknown(index int32) bool {

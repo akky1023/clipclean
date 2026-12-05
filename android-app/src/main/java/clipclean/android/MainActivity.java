@@ -4,8 +4,12 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.content.res.TypedArray;
+import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -19,7 +23,6 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
-import android.widget.Space;
 import android.widget.Spinner;
 import android.widget.Switch;
 import android.widget.TextView;
@@ -167,45 +170,187 @@ public final class MainActivity extends Activity {
         int customIndex = customServiceIndex(site);
         boolean removesUnknown;
         Toggle toggleUnknown;
+        FlowLayout removeGroup = chipGroup(content, R.string.remove_parameters);
+        FlowLayout keepGroup = chipGroup(content, R.string.keep_parameters);
         if (customIndex >= 0) {
             TextView hosts = new TextView(this);
             hosts.setText(getString(R.string.custom_service_hosts,
                     settings.customServiceHosts(customIndex)));
-            content.addView(hosts);
-            TextView parameters = new TextView(this);
-            parameters.setText(getString(R.string.custom_service_parameters,
-                    settings.customServiceParameterEntries(customIndex)));
-            content.addView(parameters);
+            content.addView(hosts, 0);
+            String[] entries = settings.customServiceParameterEntries(customIndex).split("\\n");
+            for (int j = 0; j < entries.length; j++) {
+                int parameter = j;
+                String name = entries[j];
+                boolean removed = settings.customServiceParameterRemoved(customIndex, parameter);
+                addChip(removed ? removeGroup : keepGroup, parameter, name, null, removed,
+                        view -> moveChip(content, site, view, current ->
+                                current.withCustomServiceParameterRemoved(customIndex, parameter, !removed)));
+            }
             removesUnknown = settings.customServiceRemovesUnknown(customIndex);
             toggleUnknown = (current, checked) -> current.withCustomServiceRemovedUnknown(customIndex, checked);
         } else {
             for (int j = 0; j < Mobile.ruleCount(site); j++) {
                 int rule = j;
-                addSwitch(content, Mobile.ruleLabel(site, rule), settings.removes(site, rule),
-                        (current, checked) -> current.withRemoved(site, rule, checked));
-            }
-            if (site == Mobile.YouTubeSite) {
-                TextView retained = new TextView(this);
-                retained.setText(R.string.always_keep_youtube_ids);
-                content.addView(retained);
+                String detail = Mobile.ruleLabel(site, rule);
+                String name = Mobile.ruleID(site, rule);
+                boolean removed = settings.removes(site, rule);
+                addChip(removed ? removeGroup : keepGroup, rule, name, detail, removed,
+                        view -> moveChip(content, site, view, current -> current.withRemoved(site, rule, !removed)));
             }
             removesUnknown = settings.removesUnknown(site);
             toggleUnknown = (current, checked) -> current.withRemovedUnknown(site, checked);
         }
-        content.addView(new Space(this), new LinearLayout.LayoutParams(0, 0, 1));
-        addDivider(content);
-        addSwitch(content, "リストにないパラメータも削除する", removesUnknown, toggleUnknown);
+        addChip(removesUnknown ? removeGroup : keepGroup, -1, getString(R.string.other_parameters),
+                getString(R.string.other_parameters_detail), removesUnknown,
+                view -> moveChip(content, site, view, current -> toggleUnknown.apply(current, !removesUnknown)));
+        if (site == Mobile.YouTubeSite) {
+            TextView retained = new TextView(this);
+            retained.setText(R.string.always_keep_youtube_ids);
+            retained.setPadding(0, dp(12), 0, 0);
+            content.addView(retained);
+        }
+        showEmptyGroup(removeGroup);
+        showEmptyGroup(keepGroup);
     }
 
-    private void addDivider(LinearLayout parent) {
-        View divider = new View(this);
-        TypedArray style = obtainStyledAttributes(new int[] {android.R.attr.listDivider});
-        divider.setBackground(style.getDrawable(0));
-        style.recycle();
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
-        params.topMargin = dp(8);
-        parent.addView(divider, params);
+    private FlowLayout chipGroup(LinearLayout parent, int title) {
+        LinearLayout section = new LinearLayout(this);
+        section.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams sectionParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sectionParams.topMargin = dp(20);
+        parent.addView(section, sectionParams);
+        TextView heading = heading(getString(title), 16);
+        section.addView(heading);
+        FlowLayout chips = new FlowLayout();
+        LinearLayout.LayoutParams chipParams = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        chipParams.topMargin = dp(8);
+        section.addView(chips, chipParams);
+        return chips;
+    }
+
+    private void addChip(FlowLayout chips, int parameter, String name, String detail, boolean removed,
+                         View.OnClickListener onClick) {
+        TextView chip = new TextView(this);
+        chip.setTag(parameter);
+        chip.setText(name);
+        chip.setTextSize(14);
+        chip.setGravity(Gravity.CENTER);
+        chip.setMinWidth(dp(48));
+        chip.setMinHeight(dp(48));
+        chip.setPadding(dp(14), dp(8), dp(14), dp(8));
+        chip.setClickable(true);
+        chip.setFocusable(true);
+        chip.setContentDescription(name + "、" + getString(removed
+                ? R.string.move_to_keep : R.string.move_to_remove)
+                + (detail == null ? "" : "。" + getString(R.string.long_press_for_details)));
+        int accent = themeColor(android.R.attr.colorAccent, Color.rgb(28, 92, 106));
+        int foreground = themeColor(android.R.attr.textColorPrimary, Color.BLACK);
+        int selectedForeground = Color.luminance(accent) > 0.18 ? Color.BLACK : Color.WHITE;
+        GradientDrawable background = new GradientDrawable();
+        background.setCornerRadius(dp(20));
+        background.setColor(removed ? accent : Color.TRANSPARENT);
+        if (!removed) background.setStroke(dp(1), foreground);
+        GradientDrawable mask = new GradientDrawable();
+        mask.setCornerRadius(dp(20));
+        mask.setColor(Color.WHITE);
+        chip.setBackground(new RippleDrawable(ColorStateList.valueOf(removed
+                ? (selectedForeground == Color.WHITE ? 0x66FFFFFF : 0x33000000)
+                : (foreground == Color.WHITE ? 0x66FFFFFF : 0x22000000)), background, mask));
+        chip.setTextColor(removed ? selectedForeground : foreground);
+        chip.setOnClickListener(onClick);
+        if (detail != null) {
+            chip.setTooltipText(detail);
+            chip.setOnLongClickListener(view -> {
+                new AlertDialog.Builder(this)
+                        .setTitle(name)
+                        .setMessage(detail)
+                        .setPositiveButton(R.string.close, null)
+                        .show();
+                return true;
+            });
+        }
+        chips.addView(chip, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
+    private void showEmptyGroup(FlowLayout chips) {
+        if (chips.getChildCount() > 0) return;
+        TextView empty = new TextView(this);
+        empty.setText(R.string.no_parameters);
+        chips.addView(empty, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
+    private void moveChip(LinearLayout content, int site, View previous, SettingsChange change) {
+        if (update(change)) {
+            boolean focused = previous.isFocused();
+            renderRules(content, site);
+            View moved = content.findViewWithTag(previous.getTag());
+            if (moved != null) {
+                moved.post(() -> {
+                    if (focused) moved.requestFocus();
+                    moved.requestRectangleOnScreen(
+                            new android.graphics.Rect(0, 0, moved.getWidth(), moved.getHeight()), false);
+                });
+            }
+        }
+    }
+
+    private int themeColor(int attribute, int fallback) {
+        TypedArray values = obtainStyledAttributes(new int[] {attribute});
+        int result = values.getColor(0, fallback);
+        values.recycle();
+        return result;
+    }
+
+    private final class FlowLayout extends ViewGroup {
+        FlowLayout() { super(MainActivity.this); }
+
+        @Override protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            int width = MeasureSpec.getSize(widthMeasureSpec);
+            int available = Math.max(0, width - getPaddingLeft() - getPaddingRight());
+            int rowWidth = 0;
+            int rowHeight = 0;
+            int height = getPaddingTop() + getPaddingBottom();
+            for (int i = 0; i < getChildCount(); i++) {
+                View child = getChildAt(i);
+                measureChild(child, widthMeasureSpec, heightMeasureSpec);
+                int childWidth = Math.min(child.getMeasuredWidth(), available);
+                if (rowWidth > 0 && rowWidth + dp(8) + childWidth > available) {
+                    height += rowHeight + dp(8);
+                    rowWidth = 0;
+                    rowHeight = 0;
+                }
+                rowWidth += (rowWidth == 0 ? 0 : dp(8)) + childWidth;
+                rowHeight = Math.max(rowHeight, child.getMeasuredHeight());
+            }
+            if (rowWidth > 0) height += rowHeight;
+            setMeasuredDimension(resolveSize(width, widthMeasureSpec),
+                    resolveSize(height, heightMeasureSpec));
+        }
+
+        @Override protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+            int available = right - left - getPaddingRight();
+            int x = getPaddingLeft();
+            int y = getPaddingTop();
+            int rowHeight = 0;
+            for (int i = 0; i < getChildCount(); i++) {
+                View child = getChildAt(i);
+                int width = Math.min(child.getMeasuredWidth(), available - getPaddingLeft());
+                if (x > getPaddingLeft() && x + dp(8) + width > available) {
+                    x = getPaddingLeft();
+                    y += rowHeight + dp(8);
+                    rowHeight = 0;
+                } else if (x > getPaddingLeft()) {
+                    x += dp(8);
+                }
+                child.layout(x, y, x + width, y + child.getMeasuredHeight());
+                x += width;
+                rowHeight = Math.max(rowHeight, child.getMeasuredHeight());
+            }
+        }
     }
 
     private interface Toggle {

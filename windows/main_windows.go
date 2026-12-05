@@ -201,7 +201,7 @@ func run() error {
 }
 
 func (app *application) open() error {
-	controls := struct{ size, classes uint32 }{8, 0x4000} // ICC_STANDARD_CLASSES
+	controls := struct{ size, classes uint32 }{8, 0x4004} // ICC_STANDARD_CLASSES | ICC_BAR_CLASSES (tooltips)
 	windows.NewLazySystemDLL("comctl32.dll").NewProc("InitCommonControlsEx").Call(uintptr(unsafe.Pointer(&controls)))
 	user32.NewProc("SetProcessDPIAware").Call()
 	app.instance, _, _ = kernel32.NewProc("GetModuleHandleW").Call(0)
@@ -328,6 +328,19 @@ func windowProc(window uintptr, msg uint32, wparam, lparam uintptr) uintptr {
 			if wparam == idSiteSelector && lparam != 0 {
 				app.drawSiteListRow(lparam)
 				return 1
+			}
+			if wparam >= firstChip && wparam < uintptr(firstChip+len(app.ui.chips.buttons)) && lparam != 0 {
+				app.drawChip(lparam, int(wparam)-firstChip)
+				return 1
+			}
+		case wmVScroll:
+			if lparam != 0 && lparam == app.ui.chips.scroll {
+				app.scrollChips(int(wparam & 0xffff))
+				return 0
+			}
+		case wmMouseWheel:
+			if app.wheelChips(wparam, lparam) {
+				return 0
 			}
 		case wmSettingChange, wmSystemColor, wmThemeChange:
 			if app.ui.ready {

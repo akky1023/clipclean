@@ -13,13 +13,15 @@ import (
 
 // CustomService configures which query parameters to remove from its hosts.
 type CustomService struct {
-	Name            string   `json:"name"`
-	Host            string   `json:"host"`
-	AdditionalHosts []string `json:"additionalHosts,omitempty"`
-	Parameters      []string `json:"parameters"`
-	ParameterRegex  []string `json:"parameterRegex,omitempty"`
-	RemoveUnknown   bool     `json:"removeUnknown,omitempty"`
-	regex           []*regexp.Regexp
+	Name                   string   `json:"name"`
+	Host                   string   `json:"host"`
+	AdditionalHosts        []string `json:"additionalHosts,omitempty"`
+	Parameters             []string `json:"parameters"`
+	ParameterRegex         []string `json:"parameterRegex,omitempty"`
+	DisabledParameters     []string `json:"disabledParameters,omitempty"`
+	DisabledParameterRegex []string `json:"disabledParameterRegex,omitempty"`
+	RemoveUnknown          bool     `json:"removeUnknown,omitempty"`
+	regex                  []*regexp.Regexp
 }
 
 const regexEntryPrefix = "regex: "
@@ -38,13 +40,26 @@ func (s CustomService) ParameterEntries() []string {
 	return entries
 }
 
+func (s CustomService) ParameterRemoved(index int) bool {
+	if index < len(s.Parameters) {
+		return !slices.Contains(s.DisabledParameters, s.Parameters[index])
+	}
+	return !slices.Contains(s.DisabledParameterRegex, s.ParameterRegex[index-len(s.Parameters)])
+}
+
 func (s Settings) CustomServiceCount() int { return len(s.custom) }
+
+func (s Settings) CustomServiceParameterRemoved(index, parameterIndex int) bool {
+	return s.custom[index].ParameterRemoved(parameterIndex)
+}
 
 func (s Settings) CustomService(index int) CustomService {
 	service := s.custom[index]
 	service.AdditionalHosts = slices.Clone(service.AdditionalHosts)
 	service.Parameters = slices.Clone(service.Parameters)
 	service.ParameterRegex = slices.Clone(service.ParameterRegex)
+	service.DisabledParameters = slices.Clone(service.DisabledParameters)
+	service.DisabledParameterRegex = slices.Clone(service.DisabledParameterRegex)
 	return service
 }
 
@@ -96,13 +111,62 @@ func (s Settings) WithCustomService(index int, name, hosts, parameters string) (
 	if index == -1 {
 		next.custom = append(next.custom, service)
 	} else {
-		service.RemoveUnknown = s.custom[index].RemoveUnknown
+		previous := s.custom[index]
+		service.RemoveUnknown = previous.RemoveUnknown
+		for _, parameter := range service.Parameters {
+			if slices.Contains(previous.DisabledParameters, parameter) {
+				service.DisabledParameters = append(service.DisabledParameters, parameter)
+			}
+		}
+		for _, expression := range service.ParameterRegex {
+			if slices.Contains(previous.DisabledParameterRegex, expression) {
+				service.DisabledParameterRegex = append(service.DisabledParameterRegex, expression)
+			}
+		}
 		next.custom[index] = service
 	}
 	if err := next.checkSettingsSize(); err != nil {
 		return s, err
 	}
 	return next, nil
+}
+
+// WithCustomServiceParameterRemoved changes a listed rule without changing the others.
+// Parameter indexes follow ParameterEntries: names/prefixes, then regular expressions.
+func (s Settings) WithCustomServiceParameterRemoved(index, parameterIndex int, enabled bool) (Settings, error) {
+	if index < 0 || index >= len(s.custom) {
+		return s, errors.New("サービスが見つかりません")
+	}
+	service := s.custom[index]
+	if parameterIndex < 0 || parameterIndex >= len(service.Parameters)+len(service.ParameterRegex) {
+		return s, errors.New("パラメータが見つかりません")
+	}
+	next := s
+	next.custom = slices.Clone(s.custom)
+	service.DisabledParameters = slices.Clone(service.DisabledParameters)
+	service.DisabledParameterRegex = slices.Clone(service.DisabledParameterRegex)
+	if parameterIndex < len(service.Parameters) {
+		name := service.Parameters[parameterIndex]
+		service.DisabledParameters = setDisabled(service.DisabledParameters, name, !enabled)
+	} else {
+		expression := service.ParameterRegex[parameterIndex-len(service.Parameters)]
+		service.DisabledParameterRegex = setDisabled(service.DisabledParameterRegex, expression, !enabled)
+	}
+	next.custom[index] = service
+	if err := next.checkSettingsSize(); err != nil {
+		return s, err
+	}
+	return next, nil
+}
+
+func setDisabled(entries []string, name string, disabled bool) []string {
+	if disabled {
+		if !slices.Contains(entries, name) {
+			return append(entries, name)
+		}
+		return entries
+	}
+	return slices.DeleteFunc(entries, func(entry string) bool { return entry == name })
 }
 
 func (s Settings) WithCustomServiceRemovedUnknown(index int, enabled bool) (Settings, error) {
@@ -186,7 +250,31 @@ func validateCustomService(service CustomService) (CustomService, error) {
 		seenRegex[expression] = true
 	}
 	service.ParameterRegex = expressions
+	for _, disabled := range service.DisabledParameters {
+		if !slices.Contains(service.Parameters, disabled) {
+			return CustomService{}, invalidField("disabledParameters")
+		}
+	}
+	for _, disabled := range service.DisabledParameterRegex {
+		if !slices.Contains(service.ParameterRegex, disabled) {
+			return CustomService{}, invalidField("disabledParameterRegex")
+		}
+	}
+	service.DisabledParameters = uniqueEntries(service.DisabledParameters)
+	service.DisabledParameterRegex = uniqueEntries(service.DisabledParameterRegex)
 	return service, nil
+}
+
+func uniqueEntries(entries []string) []string {
+	seen := make(map[string]bool, len(entries))
+	var unique []string
+	for _, entry := range entries {
+		if !seen[entry] {
+			unique = append(unique, entry)
+			seen[entry] = true
+		}
+	}
+	return unique
 }
 
 func normalizeCustomHost(input string) (string, error) {
@@ -257,8 +345,11 @@ func (s Settings) customServiceFor(host string) (CustomService, bool) {
 	return CustomService{}, false
 }
 
-func (s CustomService) matchesParameter(name string) bool {
+func (s CustomService) matchesParameterWithState(name string, disabled bool) bool {
 	for _, parameter := range s.Parameters {
+		if slices.Contains(s.DisabledParameters, parameter) != disabled {
+			continue
+		}
 		if prefix, wildcard := strings.CutSuffix(parameter, "*"); wildcard {
 			if strings.HasPrefix(name, prefix) {
 				return true
@@ -267,11 +358,24 @@ func (s CustomService) matchesParameter(name string) bool {
 			return true
 		}
 	}
-	for _, pattern := range s.regex {
+	for i, pattern := range s.regex {
+		if slices.Contains(s.DisabledParameterRegex, s.ParameterRegex[i]) != disabled {
+			continue
+		}
 		match := pattern.FindStringIndex(name)
 		if match != nil && match[0] == 0 && match[1] == len(name) {
 			return true
 		}
 	}
 	return false
+}
+
+func (s CustomService) shouldRemoveParameter(name string) bool {
+	if name == "" {
+		return false
+	}
+	if (len(s.DisabledParameters) > 0 || len(s.DisabledParameterRegex) > 0) && s.matchesParameterWithState(name, true) {
+		return false
+	}
+	return s.RemoveUnknown || s.matchesParameterWithState(name, false)
 }
