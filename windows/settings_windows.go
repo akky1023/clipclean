@@ -20,7 +20,8 @@ import (
 )
 
 const (
-	settingsStyle    = 0x00ca0000 // Caption, system menu and minimize button.
+	settingsStyle    = 0x00ca0000 | 0x02000000 // Caption, system menu, minimize button and WS_CLIPCHILDREN.
+	settingsExStyle  = 0x02000000              // WS_EX_COMPOSITED double-buffers child controls.
 	mainWidth        = 640
 	preferencesWidth = 442
 	settingsHeight   = 404
@@ -131,7 +132,7 @@ func (ui *settingsUI) windowSize() (uintptr, uintptr) {
 		width = preferencesWidth
 	}
 	bounds := rect{right: int32(ui.scale(width)), bottom: int32(ui.vertical(settingsHeight))}
-	user32.NewProc("AdjustWindowRectEx").Call(uintptr(unsafe.Pointer(&bounds)), settingsStyle, 0, 0)
+	user32.NewProc("AdjustWindowRectEx").Call(uintptr(unsafe.Pointer(&bounds)), settingsStyle, 0, settingsExStyle)
 	return uintptr(bounds.right - bounds.left), uintptr(bounds.bottom - bounds.top)
 }
 
@@ -333,8 +334,7 @@ func (app *application) resizeSettingsWindow() {
 		return
 	}
 	width, height := app.ui.windowSize()
-	setPosition := user32.NewProc("SetWindowPos")
-	setPosition.Call(app.window, 0, 0, 0, width, height, 0x16) // SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE
+	setWindowPos.Call(app.window, 0, 0, 0, width, height, 0x16) // SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE
 }
 
 func (app *application) layoutSettings() {

@@ -45,6 +45,7 @@ var (
 	createWindow        = user32.NewProc("CreateWindowExW")
 	sendMessage         = user32.NewProc("SendMessageW")
 	showWindow          = user32.NewProc("ShowWindow")
+	setWindowPos        = user32.NewProc("SetWindowPos")
 	setForegroundWindow = user32.NewProc("SetForegroundWindow")
 	destroyWindow       = user32.NewProc("DestroyWindow")
 	postMessage         = user32.NewProc("PostMessageW")
@@ -222,7 +223,7 @@ func (app *application) open() error {
 	const useDefault = 0x80000000
 	app.ui.measureDPI()
 	width, height := app.ui.windowSize()
-	window, _, err := createWindow.Call(0, uintptr(unsafe.Pointer(class.className)),
+	window, _, err := createWindow.Call(settingsExStyle, uintptr(unsafe.Pointer(class.className)),
 		uintptr(unsafe.Pointer(wide("ClipClean"))), settingsStyle, useDefault, useDefault,
 		width, height, 0, 0, app.instance, 0)
 	runtime.KeepAlive(class)

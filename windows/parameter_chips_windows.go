@@ -132,13 +132,11 @@ func (app *application) refreshChipPanel() {
 	}
 
 	dc, _, _ := user32.NewProc("GetDC").Call(app.window)
-	defer user32.NewProc("ReleaseDC").Call(app.window, dc)
 	font := ui.font
 	if font == 0 {
 		font = stockGUIFont()
 	}
 	previous, _, _ := selectGDIFont.Call(dc, font)
-	defer selectGDIFont.Call(dc, previous)
 	maxWidth := int32(ui.scale(chipAreaWidth))
 	gap := int32(ui.scale(chipGap))
 	chips := app.settingsChips()
@@ -171,6 +169,8 @@ func (app *application) refreshChipPanel() {
 		}
 		panel.rows = append(panel.rows, row)
 	}
+	selectGDIFont.Call(dc, previous)
+	user32.NewProc("ReleaseDC").Call(app.window, dc)
 	app.renderChipPanel()
 }
 
@@ -209,7 +209,8 @@ func (app *application) renderChipPanel() {
 	panel := &ui.chips
 	panel.offset = min(max(0, panel.offset), max(0, len(panel.rows)-chipMaxRows))
 	nextButton := 0
-	move := user32.NewProc("MoveWindow")
+	// Let the message loop repaint after the entire panel has been positioned.
+	const positionFlags = 0x14 // SWP_NOZORDER | SWP_NOACTIVATE
 	setText := user32.NewProc("SetWindowTextW")
 	for i, label := range panel.labels {
 		rowIndex := i + panel.offset
@@ -219,9 +220,7 @@ func (app *application) renderChipPanel() {
 		}
 		row := panel.rows[rowIndex]
 		y := ui.vertical(chipTop + int32(i)*chipRowHeight)
-		showWindow.Call(label, 0)
 		if row.label != "" {
-			setText.Call(label, uintptr(unsafe.Pointer(wide(row.label))))
 			font := ui.boldFont
 			if row.label == "なし" {
 				font = ui.font
@@ -230,8 +229,11 @@ func (app *application) renderChipPanel() {
 				font = stockGUIFont()
 			}
 			sendMessage.Call(label, 0x0030, font, 0) // WM_SETFONT
-			move.Call(label, ui.scale(rulesLeft), y+ui.vertical(4), ui.scale(chipAreaWidth), ui.vertical(chipHeight), 1)
+			setText.Call(label, uintptr(unsafe.Pointer(wide(row.label))))
+			setWindowPos.Call(label, 0, ui.scale(rulesLeft), y+ui.vertical(4), ui.scale(chipAreaWidth), ui.vertical(chipHeight), positionFlags)
 			showWindow.Call(label, 5)
+		} else {
+			showWindow.Call(label, 0)
 		}
 		for _, chip := range row.chips {
 			button := &panel.buttons[nextButton]
@@ -239,7 +241,7 @@ func (app *application) renderChipPanel() {
 			button.chip = chip.parameterChip
 			setText.Call(button.window, uintptr(unsafe.Pointer(wide(chip.name))))
 			panel.setTooltip(app.window, button, chip.detail)
-			move.Call(button.window, ui.scale(rulesLeft)+uintptr(chip.x), y, uintptr(chip.width), ui.vertical(chipHeight), 1)
+			setWindowPos.Call(button.window, 0, ui.scale(rulesLeft)+uintptr(chip.x), y, uintptr(chip.width), ui.vertical(chipHeight), positionFlags)
 			showWindow.Call(button.window, 5)
 			invalidateChip.Call(button.window, 0, 0)
 		}
@@ -252,8 +254,8 @@ func (app *application) renderChipPanel() {
 	info := chipScrollInfo{mask: 7, max: int32(len(panel.rows) - 1), page: uint32(chipMaxRows), position: int32(panel.offset)}
 	info.size = uint32(unsafe.Sizeof(info))
 	user32.NewProc("SetScrollInfo").Call(panel.scroll, 2, uintptr(unsafe.Pointer(&info)), 1) // SB_CTL
-	move.Call(panel.scroll, ui.scale(rulesLeft+rulesWidth-chipScrollWidth), ui.vertical(chipTop),
-		ui.scale(chipScrollWidth), ui.vertical(int32(chipMaxRows)*chipRowHeight), 1)
+	setWindowPos.Call(panel.scroll, 0, ui.scale(rulesLeft+rulesWidth-chipScrollWidth), ui.vertical(chipTop),
+		ui.scale(chipScrollWidth), ui.vertical(int32(chipMaxRows)*chipRowHeight), positionFlags)
 	showWindow.Call(panel.scroll, 5*boolArg(len(panel.rows) > chipMaxRows))
 }
 
