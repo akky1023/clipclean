@@ -9,13 +9,13 @@ import (
 )
 
 const (
-	serviceEditStyle = 0x810000                    // WS_TABSTOP | WS_BORDER
-	serviceTextStyle = serviceEditStyle | 0x0080   // ES_AUTOHSCROLL
-	serviceKeysStyle = serviceEditStyle | 0x200044 // WS_VSCROLL | ES_AUTOVSCROLL | ES_MULTILINE
-	serviceViewStyle = serviceEditStyle | 0x200804 // WS_VSCROLL | ES_READONLY | ES_MULTILINE
-	editLimitText    = 0x00c5
-	staticNoPrefix   = 0x0080                  // SS_NOPREFIX
-	staticEllipsis   = staticNoPrefix | 0x4000 // SS_ENDELLIPSIS
+	serviceEditStyle  = 0x810000                    // WS_TABSTOP | WS_BORDER
+	serviceTextStyle  = serviceEditStyle | 0x0080   // ES_AUTOHSCROLL
+	serviceLinesStyle = serviceEditStyle | 0x201044 // WS_VSCROLL | ES_WANTRETURN | ES_AUTOVSCROLL | ES_MULTILINE
+	serviceViewStyle  = serviceEditStyle | 0x200804 // WS_VSCROLL | ES_READONLY | ES_MULTILINE
+	editLimitText     = 0x00c5
+	staticNoPrefix    = 0x0080                  // SS_NOPREFIX
+	staticEllipsis    = staticNoPrefix | 0x4000 // SS_ENDELLIPSIS
 )
 
 func (app *application) buildCustomServiceControls() {
@@ -23,13 +23,13 @@ func (app *application) buildCustomServiceControls() {
 	ui.addService = app.control("BUTTON", "サービスを追加", push, idAddService, pageMargin, 350, 158, 32, false)
 
 	ui.customTitle = app.control("STATIC", "", staticEllipsis, 0, rulesLeft, 24, 288, 28, true)
-	ui.customHostText = app.control("STATIC", "", staticEllipsis, 0, rulesLeft, 93, rulesWidth, 32, false)
-	ui.customKeysText = app.control("EDIT", "", serviceViewStyle, 0, rulesLeft, 161, rulesWidth, 122, false)
+	ui.customHostText = app.control("EDIT", "", serviceViewStyle, 0, rulesLeft, 93, rulesWidth, 63, false)
+	ui.customKeysText = app.control("EDIT", "", serviceViewStyle, 0, rulesLeft, 193, rulesWidth, 90, false)
 	ui.customView = []uintptr{
 		ui.customTitle,
-		app.control("STATIC", "ホスト", 0, 0, rulesLeft, 65, rulesWidth, 24, true),
+		app.control("STATIC", "対象のホスト", 0, 0, rulesLeft, 65, rulesWidth, 24, true),
 		ui.customHostText,
-		app.control("STATIC", "削除するパラメータ", 0, 0, rulesLeft, 133, rulesWidth, 24, true),
+		app.control("STATIC", "削除するパラメータ", 0, 0, rulesLeft, 165, rulesWidth, 24, true),
 		ui.customKeysText,
 		app.control("BUTTON", "編集", push, idEditService, rulesLeft, 308, 108, 32, false),
 		app.control("BUTTON", "削除", push, idDropService, rulesLeft+120, 308, 108, 32, false),
@@ -41,24 +41,53 @@ func (app *application) buildCustomServiceControls() {
 	}
 	ui.customName = app.control("EDIT", "", serviceTextStyle, idServiceName, rulesLeft, 83, rulesWidth, 27, false)
 	ui.customEditor = append(ui.customEditor, ui.customName,
-		app.control("STATIC", "ホスト名", 0, 0, rulesLeft, 121, rulesWidth, 24, false))
-	ui.customHost = app.control("EDIT", "", serviceTextStyle, idServiceHost, rulesLeft, 146, rulesWidth, 27, false)
+		app.control("STATIC", "対象のホスト名・URL", 0, 0, rulesLeft, 115, rulesWidth, 24, false))
+	ui.customHost = app.control("EDIT", "", serviceLinesStyle, idServiceHost, rulesLeft, 140, rulesWidth, 53, false)
 	ui.customEditor = append(ui.customEditor, ui.customHost,
-		app.control("STATIC", "例: example.com / www も対象", 0, 0, rulesLeft, 177, rulesWidth, 22, false),
-		app.control("STATIC", "削除するパラメータ名", 0, 0, rulesLeft, 202, rulesWidth, 24, false))
-	ui.customKeys = app.control("EDIT", "", serviceKeysStyle, idServiceKeys, rulesLeft, 227, rulesWidth, 62, false)
+		app.control("STATIC", "改行で区切る。URLはホスト名として登録。", 0, 0, rulesLeft, 197, rulesWidth, 23, false),
+		app.control("STATIC", "削除するパラメータ名", 0, 0, rulesLeft, 227, rulesWidth-158, 24, false))
+	ui.customKeys = app.control("EDIT", "", serviceLinesStyle, idServiceKeys, rulesLeft, 253, rulesWidth, 58, false)
+	ui.regexHelpButton = app.control("BUTTON", "正規表現のヘルプ", push, idRegexHelp,
+		rulesLeft+rulesWidth-148, 219, 148, 30, false)
 	ui.customEditor = append(ui.customEditor, ui.customKeys,
-		app.control("STATIC", "カンマ・空白で区切る\r\n末尾 * は前方一致", 0, 0, rulesLeft, 294, rulesWidth, 38, false),
-		app.control("BUTTON", "保存", push, idSaveService, rulesLeft, 338, 108, 32, false),
-		app.control("BUTTON", "キャンセル", push, idCancelEdit, rulesLeft+120, 338, 108, 32, false))
+		ui.regexHelpButton,
+		app.control("STATIC", "名前は改行やカンマで区切る。末尾の * は前方一致。", 0, 0, rulesLeft, 315, rulesWidth, 24, false),
+		app.control("BUTTON", "保存", push, idSaveService, rulesLeft, 352, 108, 32, false),
+		app.control("BUTTON", "キャンセル", push, idCancelEdit, rulesLeft+120, 352, 108, 32, false))
 	for _, field := range []uintptr{ui.customName, ui.customHost, ui.customKeys} {
 		sendMessage.Call(field, editLimitText, core.MaxSettingsBytes, 0)
 	}
 }
 
+func (app *application) buildRegexHelpPage() {
+	ui := &app.ui
+	const left, width = pageMargin, mainWidth - 2*pageMargin
+	app.control("STATIC", "正規表現のヘルプ", 0, 0, left, 24, 288, 28, true)
+	ui.regexHelpBack = app.control("BUTTON", "戻る", push, idRegexHelpBack, mainWidth-pageMargin-88, 16, 88, 32, false)
+	app.control("STATIC", "正規表現は 1 行に 1 つずつ入力します。", 0, 0, left, 70, width, 24, false)
+	app.control("STATIC", "行の先頭に「regex: 」を付けます（コロンの後ろに半角スペース）。", 0, 0, left, 99, width, 24, false)
+	app.control("STATIC", "パラメータ名全体が一致すると削除されます。", 0, 0, left, 128, width, 24, false)
+	app.control("STATIC", "入力例", 0, 0, left, 177, width, 24, true)
+	app.control("STATIC", "regex: (utm|pk)_[a-z]+", staticNoPrefix, 0, left, 208, width, 24, false)
+	app.control("STATIC", "utm_source や pk_campaign に一致します。", 0, 0, left, 236, width, 24, false)
+	app.control("STATIC", "regex: track_[0-9]{2,4}", staticNoPrefix, 0, left, 281, width, 24, false)
+	app.control("STATIC", "track_ に続く数字が 2〜4 桁の名前に一致します。", 0, 0, left, 309, width, 24, false)
+}
+
+func (app *application) showRegexHelp(show bool) {
+	ui := &app.ui
+	ui.showingRegexHelp = show
+	app.showPreferences(false)
+	target := ui.regexHelpButton
+	if show {
+		target = ui.regexHelpBack
+	}
+	user32.NewProc("SetFocus").Call(target)
+}
+
 func (app *application) showCustomServiceControls(custom bool) {
 	ui := &app.ui
-	visible := !ui.preferences
+	visible := !ui.preferences && !ui.showingRegexHelp
 	showWindow.Call(ui.addService, boolArg(visible && !ui.editingCustom)*5)
 	for _, control := range ui.customView {
 		showWindow.Call(control, boolArg(visible && custom && !ui.editingCustom)*5)
@@ -80,8 +109,8 @@ func (app *application) showCustomService(index int) {
 	service := app.settings.CustomService(index)
 	setText := user32.NewProc("SetWindowTextW")
 	setText.Call(ui.customTitle, uintptr(unsafe.Pointer(wide(service.Name))))
-	setText.Call(ui.customHostText, uintptr(unsafe.Pointer(wide(service.Host))))
-	setText.Call(ui.customKeysText, uintptr(unsafe.Pointer(wide(strings.Join(service.Parameters, "\r\n")))))
+	setText.Call(ui.customHostText, uintptr(unsafe.Pointer(wide(strings.Join(service.HostList(), "\r\n")))))
+	setText.Call(ui.customKeysText, uintptr(unsafe.Pointer(wide(strings.Join(service.ParameterEntries(), "\r\n")))))
 	for _, button := range ui.ruleButtons {
 		showWindow.Call(button, 0)
 	}
@@ -97,7 +126,9 @@ func (app *application) beginCustomServiceEdit(index int) {
 	name, host, keys := "", "", ""
 	if index >= 0 {
 		service := app.settings.CustomService(index)
-		name, host, keys = service.Name, service.Host, strings.Join(service.Parameters, ", ")
+		name = service.Name
+		host = strings.Join(service.HostList(), "\r\n")
+		keys = strings.Join(service.ParameterEntries(), "\r\n")
 	}
 	setText := user32.NewProc("SetWindowTextW")
 	title := "サービスを編集"
@@ -146,6 +177,10 @@ func (app *application) customServiceCommand(id int) bool {
 		app.beginCustomServiceEdit(ui.customIndex)
 	case idCancelEdit:
 		app.finishCustomServiceEdit()
+	case idRegexHelp:
+		app.showRegexHelp(true)
+	case idRegexHelpBack:
+		app.showRegexHelp(false)
 	case idSaveService:
 		if !ui.editingCustom {
 			return true

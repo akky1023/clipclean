@@ -9,14 +9,17 @@
     <string name="add">追加</string>
     <string name="delete">削除</string>
     <string name="service_name_label">サービス名</string>
-    <string name="service_host_label">ホスト名</string>
-    <string name="service_host_help">URL内のホストを入力します。www 付きと www なしのURLを同じホストとして扱います。</string>
+    <string name="service_hosts_label">URL またはホスト名</string>
+    <string name="service_hosts_help">短縮 URL も登録できます。複数ある場合は改行で区切ります。URL を入力すると、そのホスト名が登録されます。</string>
     <string name="service_parameters_label">削除するパラメータ名</string>
-    <string name="service_parameters_help">カンマまたは空白で区切ります。末尾の * は前方一致です。</string>
+    <string name="service_parameters_help">名前は改行、空白、カンマで区切れます。末尾に * を付けると前方一致になります。</string>
+    <string name="service_regex_help_title">正規表現のヘルプ</string>
+    <string name="service_regex_help_body">行の先頭に「regex:」と半角スペースを置き、その後に正規表現を 1 つ書きます。パラメータ名全体が一致した項目を削除します。\n\nregex: (utm|pk)_[a-z]+\nutm_ または pk_ に半角小文字が続く名前\n\nregex: track_[0-9]{2,4}\ntrack_ に 2～4 桁の半角数字が続く名前</string>
+    <string name="service_regex_help_back">入力に戻る</string>
     <string name="service_save_failed">サービスを保存できませんでした: %1$s</string>
     <string name="settings_save_failed">設定を保存できませんでした</string>
     <string name="required_field">入力してください</string>
-    <string name="custom_service_host">ホスト: %1$s</string>
+    <string name="custom_service_hosts">登録済みのホスト名\n%1$s</string>
     <string name="custom_service_parameters">削除するパラメータ\n%1$s</string>
     <string name="delete_service_confirmation">「%1$s」を削除しますか？</string>
 </resources>

@@ -135,7 +135,7 @@ func cleanURL(input string, settings Settings) (string, bool) {
 		name, _ := url.QueryUnescape(key)
 		var remove bool
 		if site == siteCount {
-			remove = name != "" && (custom.RemoveUnknown || matchesCustomParameter(custom.Parameters, name))
+			remove = name != "" && (custom.RemoveUnknown || custom.matchesParameter(name))
 		} else {
 			remove = shouldRemove(site, host, uri.Path, name, value, settings)
 		}

@@ -9,6 +9,8 @@ import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.text.InputType;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.AdapterView;
@@ -22,7 +24,6 @@ import android.widget.Spinner;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
-import android.text.InputType;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -167,13 +168,13 @@ public final class MainActivity extends Activity {
         boolean removesUnknown;
         Toggle toggleUnknown;
         if (customIndex >= 0) {
-            TextView host = new TextView(this);
-            host.setText(getString(R.string.custom_service_host,
-                    settings.customServiceHost(customIndex)));
-            content.addView(host);
+            TextView hosts = new TextView(this);
+            hosts.setText(getString(R.string.custom_service_hosts,
+                    settings.customServiceHosts(customIndex)));
+            content.addView(hosts);
             TextView parameters = new TextView(this);
             parameters.setText(getString(R.string.custom_service_parameters,
-                    settings.customServiceParameters(customIndex).replace(' ', '\n')));
+                    settings.customServiceParameterEntries(customIndex)));
             content.addView(parameters);
             removesUnknown = settings.customServiceRemovesUnknown(customIndex);
             toggleUnknown = (current, checked) -> current.withCustomServiceRemovedUnknown(customIndex, checked);
@@ -260,33 +261,35 @@ public final class MainActivity extends Activity {
         fields.setOrientation(LinearLayout.VERTICAL);
         fields.setPadding(dp(24), dp(8), dp(24), 0);
         TextView nameLabel = fieldLabel(R.string.service_name_label);
-        EditText name = formField(R.string.service_name_label, InputType.TYPE_CLASS_TEXT);
+        EditText name = formField(false);
         nameLabel.setLabelFor(name.getId());
         fields.addView(nameLabel);
         fields.addView(name);
-        TextView hostLabel = fieldLabel(R.string.service_host_label);
-        EditText host = formField(R.string.service_host_label, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        hostLabel.setLabelFor(host.getId());
-        fields.addView(hostLabel);
-        fields.addView(host);
-        TextView hostHelp = new TextView(this);
-        hostHelp.setText(R.string.service_host_help);
-        fields.addView(hostHelp);
+        TextView hostsLabel = fieldLabel(R.string.service_hosts_label);
+        EditText hosts = formField(true);
+        hostsLabel.setLabelFor(hosts.getId());
+        fields.addView(hostsLabel);
+        fields.addView(hosts);
+        fields.addView(fieldLabel(R.string.service_hosts_help));
         TextView parametersLabel = fieldLabel(R.string.service_parameters_label);
-        EditText parameters = formField(R.string.service_parameters_label, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        EditText parameters = formField(true);
         parametersLabel.setLabelFor(parameters.getId());
         fields.addView(parametersLabel);
         fields.addView(parameters);
-        TextView parameterHelp = new TextView(this);
-        parameterHelp.setText(R.string.service_parameters_help);
-        fields.addView(parameterHelp);
+        fields.addView(fieldLabel(R.string.service_parameters_help));
+        Button regexHelp = new Button(this, null, android.R.attr.borderlessButtonStyle);
+        regexHelp.setText(R.string.service_regex_help_title);
+        regexHelp.setMinHeight(dp(48));
+        regexHelp.setOnClickListener(view -> showRegexHelp());
+        fields.addView(regexHelp, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         TextView formError = new TextView(this);
         formError.setTextColor(getColor(android.R.color.holo_red_dark));
         fields.addView(formError);
         if (editing) {
             name.setText(settings.customServiceName(index));
-            host.setText(settings.customServiceHost(index));
-            parameters.setText(settings.customServiceParameters(index));
+            hosts.setText(settings.customServiceHosts(index));
+            parameters.setText(settings.customServiceParameterEntries(index));
         }
         ScrollView formScroll = new ScrollView(this);
         formScroll.addView(fields);
@@ -299,29 +302,27 @@ public final class MainActivity extends Activity {
         dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
                 .setOnClickListener(view -> {
                     String serviceName = name.getText().toString().trim();
-                    String serviceHost = host.getText().toString().trim();
+                    String serviceHosts = hosts.getText().toString().trim();
+                    String serviceParameters = parameters.getText().toString();
                     name.setError(null);
-                    host.setError(null);
+                    hosts.setError(null);
                     parameters.setError(null);
                     formError.setText("");
-                    if (serviceName.isEmpty() || serviceHost.isEmpty()
-                            || parameters.getText().toString().trim().isEmpty()) {
-                        formError.setText(getString(R.string.required_field));
-                        formScroll.post(() -> formScroll.fullScroll(View.FOCUS_DOWN));
+                    if (serviceName.isEmpty() || serviceHosts.isEmpty() || serviceParameters.trim().isEmpty()) {
+                        showFormError(formError, formScroll, getString(R.string.required_field));
                         if (serviceName.isEmpty()) name.setError(getString(R.string.required_field));
-                        if (serviceHost.isEmpty()) host.setError(getString(R.string.required_field));
-                        if (parameters.getText().toString().trim().isEmpty()) {
+                        if (serviceHosts.isEmpty()) hosts.setError(getString(R.string.required_field));
+                        if (serviceParameters.trim().isEmpty()) {
                             parameters.setError(getString(R.string.required_field));
                         }
                         return;
                     }
-                    String serviceParameters = parameters.getText().toString();
                     int scrollPosition = scroll.getScrollY();
                     try {
                         Settings next = settings.withCustomService(index, serviceName,
-                                serviceHost, serviceParameters);
+                                serviceHosts, serviceParameters);
                         if (!store.save(next)) {
-                        showFormError(formError, formScroll, getString(R.string.settings_save_failed));
+                            showFormError(formError, formScroll, getString(R.string.settings_save_failed));
                             return;
                         }
                         settings = next;
@@ -336,11 +337,27 @@ public final class MainActivity extends Activity {
         dialog.show();
     }
 
-    private EditText formField(int hint, int inputType) {
+    private void showRegexHelp() {
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.service_regex_help_title)
+                .setMessage(R.string.service_regex_help_body)
+                .setPositiveButton(R.string.service_regex_help_back, null)
+                .show();
+    }
+
+    private EditText formField(boolean multiline) {
         EditText field = new EditText(this);
         field.setId(View.generateViewId());
-        field.setInputType(inputType);
-        field.setSingleLine(hint != R.string.service_parameters_label);
+        if (multiline) {
+            field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                    | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+            field.setGravity(Gravity.TOP | Gravity.START);
+            field.setMinLines(2);
+            field.setMaxLines(5);
+        } else {
+            field.setInputType(InputType.TYPE_CLASS_TEXT);
+            field.setSingleLine(true);
+        }
         field.setMinHeight(dp(48));
         return field;
     }
@@ -453,13 +470,17 @@ public final class MainActivity extends Activity {
     private int selectionAfterImport(Settings current, Settings imported) {
         int customIndex = customServiceIndex(selectedSite);
         if (customIndex < 0) return clampSite(selectedSite, imported);
-        String host = current.customServiceHost(customIndex);
+        String host = withoutWww(current.customServiceHost(customIndex));
         for (int i = 0; i < imported.customServiceCount(); i++) {
-            if (host.equals(imported.customServiceHost(i))) {
-                return (int) Mobile.siteCount() + i;
+            for (String candidate : imported.customServiceHosts(i).split("\n")) {
+                if (host.equals(withoutWww(candidate))) return (int) Mobile.siteCount() + i;
             }
         }
         return 0;
+    }
+
+    private static String withoutWww(String host) {
+        return host.startsWith("www.") ? host.substring(4) : host;
     }
 
     private Settings readSettings(Uri uri) throws IOException {

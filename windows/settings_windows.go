@@ -36,27 +36,29 @@ const (
 	cbSetCurSel       = 0x014e
 	cbSetDroppedWidth = 0x0160
 
-	idEmbedded     = 200
-	idStartup      = 201
-	idExport       = 202
-	idImport       = 203
-	idUnknown      = 204
-	idFont         = 205
-	idFontSize     = 206
-	idPreferences  = 207
-	idBackToRules  = 208
-	idSiteSelector = 209
-	idAddService   = 210
-	idEditService  = 211
-	idDropService  = 212
-	idSaveService  = 213
-	idCancelEdit   = 214
-	idServiceName  = 215
-	idServiceHost  = 216
-	idServiceKeys  = 217
-	firstRule      = 220
-	wmStartupDone  = 0x8002
-	wmDropdownDone = 0x8003
+	idEmbedded      = 200
+	idStartup       = 201
+	idExport        = 202
+	idImport        = 203
+	idUnknown       = 204
+	idFont          = 205
+	idFontSize      = 206
+	idPreferences   = 207
+	idBackToRules   = 208
+	idSiteSelector  = 209
+	idAddService    = 210
+	idEditService   = 211
+	idDropService   = 212
+	idSaveService   = 213
+	idCancelEdit    = 214
+	idServiceName   = 215
+	idServiceHost   = 216
+	idServiceKeys   = 217
+	idRegexHelp     = 218
+	idRegexHelpBack = 219
+	firstRule       = 220
+	wmStartupDone   = 0x8002
+	wmDropdownDone  = 0x8003
 )
 
 type rect struct{ left, top, right, bottom int32 }
@@ -77,7 +79,11 @@ type settingsUI struct {
 	dark                          bool
 	preferences                   bool
 	preferencesStart              int
+	regexHelpStart                int
+	showingRegexHelp              bool
 	preferencesButton, backButton uintptr
+	regexHelpButton               uintptr
+	regexHelpBack                 uintptr
 	appearanceFile                string
 	appearance                    appearanceSettings
 	font, boldFont                uintptr
@@ -168,6 +174,8 @@ func (app *application) buildSettings() {
 	app.buildRulesPage()
 	ui.preferencesStart = len(ui.controls)
 	app.buildPreferencesPage()
+	ui.regexHelpStart = len(ui.controls)
+	app.buildRegexHelpPage()
 	app.buildAppearanceChoices()
 	app.applyAppearance()
 	app.refreshTheme()
@@ -224,11 +232,17 @@ func (app *application) showPreferences(preferences bool) {
 	ui := &app.ui
 	resize := ui.preferences != preferences
 	ui.preferences = preferences
+	if preferences {
+		ui.showingRegexHelp = false
+	}
 	title := "ClipClean"
 	start, end := 0, ui.preferencesStart
 	if preferences {
 		title = "ClipClean の設定"
-		start, end = ui.preferencesStart, len(ui.controls)
+		start, end = ui.preferencesStart, ui.regexHelpStart
+	} else if ui.showingRegexHelp {
+		title = "正規表現のヘルプ"
+		start, end = ui.regexHelpStart, len(ui.controls)
 	}
 	for i, control := range ui.controls {
 		if i < start || i >= end {
@@ -256,6 +270,8 @@ func (app *application) focusPageNavigation() {
 	target := app.ui.preferencesButton
 	if app.ui.preferences {
 		target = app.ui.backButton
+	} else if app.ui.showingRegexHelp {
+		target = app.ui.regexHelpBack
 	} else if app.ui.editingCustom {
 		target = app.ui.customName
 	}
@@ -350,6 +366,9 @@ func (app *application) layoutSettings() {
 func (app *application) refreshSettings() {
 	check(app.ui.embedded, app.settings.EmbeddedURLs)
 	app.refreshStartupCheckbox()
+	if app.ui.showingRegexHelp {
+		return
+	}
 	if app.ui.customIndex >= 0 && app.ui.customIndex < app.settings.CustomServiceCount() {
 		app.showCustomService(app.ui.customIndex)
 	} else {
@@ -660,7 +679,7 @@ func (app *application) transferSettings(export bool) {
 		var next core.Settings
 		selectedHost := ""
 		if app.ui.customIndex >= 0 && app.ui.customIndex < app.settings.CustomServiceCount() {
-			selectedHost = app.settings.CustomService(app.ui.customIndex).Host
+			selectedHost = strings.TrimPrefix(app.settings.CustomService(app.ui.customIndex).Host, "www.")
 		}
 		if err == nil {
 			next, err = readSettings(path)
@@ -670,9 +689,10 @@ func (app *application) transferSettings(export bool) {
 			err = app.saveSettings(next)
 			if err == nil {
 				app.ui.customIndex = -1
-				for i := 0; i < next.CustomServiceCount(); i++ {
-					if strings.EqualFold(strings.TrimPrefix(next.CustomService(i).Host, "www."),
-						strings.TrimPrefix(selectedHost, "www.")) && selectedHost != "" {
+				for i := 0; selectedHost != "" && i < next.CustomServiceCount(); i++ {
+					if slices.ContainsFunc(next.CustomService(i).HostList(), func(host string) bool {
+						return strings.TrimPrefix(host, "www.") == selectedHost
+					}) {
 						app.ui.customIndex = i
 						break
 					}

@@ -49,7 +49,7 @@ func TestCustomServiceSettings(t *testing.T) {
 	}
 	for _, test := range []struct{ host, parameters string }{
 		{"www.example.com", "ref"},
-		{"https://example.net/test", "ref"},
+		{"https://user@example.net/test", "ref"},
 		{"youtube.com", "v"},
 		{"google.com", "q"},
 		{"example.net", "*"},
@@ -79,6 +79,64 @@ func TestCustomServiceSettings(t *testing.T) {
 	} {
 		if _, err := DecodeSettings(invalid); err == nil {
 			t.Error("accepted invalid custom services in a settings file")
+		}
+	}
+}
+
+func TestCustomServiceWithMultipleHostsAndRegex(t *testing.T) {
+	settings, err := (Settings{}).WithCustomService(-1, "ブログ",
+		"example.com, www.example.com example.org\nhttps://sho.rt/abc?campaign=a,b",
+		"ref, utm_*\nregex: track_[0-9]{2,4}\nregex: a|ab\nregex:  key with space ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := settings.CustomService(0)
+	if got := strings.Join(service.HostList(), ","); got != "example.com,example.org,sho.rt" {
+		t.Fatalf("unexpected host list: %s", got)
+	}
+	snapshot := EncodeSettings(settings)
+	imported, err := DecodeSettings(snapshot)
+	if err != nil || !bytes.Equal(EncodeSettings(imported), snapshot) {
+		t.Fatalf("settings round trip: %v", err)
+	}
+	service = imported.CustomService(0)
+	edited, err := imported.WithCustomService(0, service.Name, strings.Join(service.HostList(), "\r\n"),
+		strings.Join(service.ParameterEntries(), "\r\n"))
+	if err != nil || !bytes.Equal(EncodeSettings(edited), snapshot) {
+		t.Fatalf("editor round trip: %v", err)
+	}
+	for _, test := range []struct {
+		input, want string
+		supported   bool
+	}{
+		{"https://www.example.com/?ref=1&track_%31%32=2&track_12345=3&mytrack_12=4", "https://www.example.com/?track_12345=3&mytrack_12=4", true},
+		{"https://example.org/?a=1&ab=2&abc=3&+key+with+space+=4&key+with+space=5", "https://example.org/?abc=3&key+with+space=5", true},
+		{"https://sho.rt/xyz?utm_source=1&track_987=2#part", "https://sho.rt/xyz#part", true},
+		{"https://b/?ref=1", "https://b/?ref=1", false},
+		{"https://sho.rt.example.com/?ref=1", "https://sho.rt.example.com/?ref=1", false},
+	} {
+		want := Result{test.want, test.supported, test.input != test.want}
+		if got := Clean(test.input, edited); got != want {
+			t.Errorf("Clean(%q) = %+v, want %+v", test.input, got, want)
+		}
+	}
+	for _, invalid := range []struct{ hosts, parameters string }{
+		{"other.test https://www.sho.rt/abc", "ref"},
+		{"other.test https://youtu.be/abc", "ref"},
+		{"other.test", "regex: ("},
+		{"other.test", "regex: "},
+		{"other.test", "regex: foo)|.*(?:bar"},
+	} {
+		if _, err := imported.WithCustomService(-1, "別のサービス", invalid.hosts, invalid.parameters); err == nil {
+			t.Errorf("accepted invalid service: %+v", invalid)
+		}
+	}
+	for _, invalid := range [][]byte{
+		bytes.Replace(snapshot, []byte(`"track_[0-9]{2,4}"`), []byte(`"("`), 1),
+		bytes.Replace(snapshot, []byte("\n  ]"), []byte(`,{"name":"別のサービス","host":"www.sho.rt","parameters":["ref"]}]`), 1),
+	} {
+		if _, err := DecodeSettings(invalid); err == nil {
+			t.Error("accepted an invalid settings file")
 		}
 	}
 }

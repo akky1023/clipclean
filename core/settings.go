@@ -156,11 +156,9 @@ func DecodeSettings(data []byte) (Settings, error) {
 			if err != nil {
 				return Settings{}, err
 			}
-			key := customHostKey(service.Host)
-			if hosts[key] {
-				return Settings{}, duplicateCustomHost()
+			if err := service.registerHosts(hosts); err != nil {
+				return Settings{}, err
 			}
-			hosts[key] = true
 			s.custom = append(s.custom, service)
 		}
 		if err := s.checkSettingsSize(); err != nil {

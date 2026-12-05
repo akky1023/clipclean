@@ -76,8 +76,16 @@ func (s *Settings) CustomServiceHost(index int32) string {
 	return s.value.CustomService(int(index)).Host
 }
 
+func (s *Settings) CustomServiceHosts(index int32) string {
+	return strings.Join(s.value.CustomService(int(index)).HostList(), "\n")
+}
+
 func (s *Settings) CustomServiceParameters(index int32) string {
 	return strings.Join(s.value.CustomService(int(index)).Parameters, " ")
+}
+
+func (s *Settings) CustomServiceParameterEntries(index int32) string {
+	return strings.Join(s.value.CustomService(int(index)).ParameterEntries(), "\n")
 }
 
 func (s *Settings) CustomServiceRemovesUnknown(index int32) bool {
