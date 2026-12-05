@@ -102,6 +102,11 @@ func cleanURL(input string, settings Settings) (string, bool) {
 	}
 	host := strings.ToLower(uri.Hostname())
 	site, ok := siteFor(host, uri.Path)
+	var custom []string
+	if site == siteCount {
+		custom = settings.customParameters(host)
+		ok = len(custom) != 0
+	}
 	if !ok || strings.ContainsAny(uri.Host, "[]") {
 		return "", false
 	}
@@ -129,7 +134,13 @@ func cleanURL(input string, settings Settings) (string, bool) {
 	for _, entry := range entries {
 		key, value, _ := strings.Cut(entry, "=")
 		name, _ := url.QueryUnescape(key)
-		if !shouldRemove(site, host, uri.Path, name, value, settings) {
+		var remove bool
+		if custom != nil {
+			remove = matchesCustomParameter(custom, name)
+		} else {
+			remove = shouldRemove(site, host, uri.Path, name, value, settings)
+		}
+		if !remove {
 			kept = append(kept, entry)
 			hasParameter = hasParameter || entry != ""
 		}
@@ -188,6 +199,8 @@ func shouldRemove(site Site, host, path, name, rawValue string, settings Setting
 	return settings.RemovesUnknown(site)
 }
 
+// siteFor identifies built-in hosts even when their specific URL path is unsupported.
+// An unrecognized host returns siteCount.
 func siteFor(host, path string) (Site, bool) {
 	switch host {
 	case "x.com", "www.x.com", "mobile.x.com", "twitter.com", "www.twitter.com", "mobile.twitter.com", "t.co":
@@ -224,7 +237,7 @@ func siteFor(host, path string) (Site, bool) {
 		"web.facebook.com", "touch.facebook.com":
 		return Facebook, isFacebookContentPage(path)
 	}
-	return 0, false
+	return siteCount, false
 }
 
 func isAmazonShoppingPage(path string) bool {

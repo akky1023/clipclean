@@ -1,4 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="always_keep_youtube_ids">動画IDとプレイリスト自体のIDは常に保持</string>
+    <string name="add_custom_service">サービスを追加</string>
+    <string name="edit_service">編集</string>
+    <string name="delete_service">削除</string>
+    <string name="cancel">キャンセル</string>
+    <string name="save">保存</string>
+    <string name="add">追加</string>
+    <string name="delete">削除</string>
+    <string name="service_name_label">サービス名</string>
+    <string name="service_host_label">ホスト名</string>
+    <string name="service_host_help">URL内のホストを入力します。www 付きと www なしのURLを同じホストとして扱います。</string>
+    <string name="service_parameters_label">削除するパラメータ名</string>
+    <string name="service_parameters_help">カンマまたは空白で区切ります。末尾の * は前方一致です。</string>
+    <string name="service_save_failed">サービスを保存できませんでした: %1$s</string>
+    <string name="settings_save_failed">設定を保存できませんでした</string>
+    <string name="required_field">入力してください</string>
+    <string name="custom_service_host">ホスト: %1$s</string>
+    <string name="custom_service_parameters">削除するパラメータ\n%1$s</string>
+    <string name="delete_service_confirmation">「%1$s」を削除しますか？</string>
 </resources>

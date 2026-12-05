@@ -309,6 +309,10 @@ func windowProc(window uintptr, msg uint32, wparam, lparam uintptr) uintptr {
 			user32.NewProc("PostQuitMessage").Call(0)
 			return 0
 		case wmCommand:
+			if wparam == 2 && lparam == 0 && app.ui.editingCustom { // IDCANCEL from Escape.
+				app.finishCustomServiceEdit()
+				return 0
+			}
 			if wparam == 2 && lparam == 0 && app.ui.preferences { // IDCANCEL from Escape.
 				app.showPreferences(false)
 				app.focusPageNavigation()

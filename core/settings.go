@@ -15,6 +15,7 @@ type Settings struct {
 	EmbeddedURLs  bool
 	removeUnknown [siteCount]bool
 	remove        [siteCount]map[string]bool
+	custom        []CustomService
 }
 
 func (s Settings) Removes(site Site, rule Rule) bool {
@@ -44,9 +45,10 @@ func (s Settings) WithRemovedUnknown(site Site, enabled bool) Settings {
 }
 
 type settingsFile struct {
-	Version      int                    `json:"version"`
-	EmbeddedURLs bool                   `json:"embeddedUrls"`
-	Sites        map[string]siteOptions `json:"sites"`
+	Version        int                    `json:"version"`
+	EmbeddedURLs   bool                   `json:"embeddedUrls"`
+	Sites          map[string]siteOptions `json:"sites"`
+	CustomServices []CustomService        `json:"customServices,omitempty"`
 }
 
 type siteOptions struct {
@@ -55,7 +57,7 @@ type siteOptions struct {
 }
 
 func EncodeSettings(s Settings) []byte {
-	file := settingsFile{1, s.EmbeddedURLs, make(map[string]siteOptions)}
+	file := settingsFile{1, s.EmbeddedURLs, make(map[string]siteOptions), s.custom}
 	for index, site := range sites {
 		rules := make(map[string]bool, len(site.rules))
 		for _, rule := range site.rules {
@@ -141,6 +143,28 @@ func DecodeSettings(data []byte) (Settings, error) {
 				}
 				s.remove[i][rule.ID] = value
 			}
+		}
+	}
+	if raw, present := root["customServices"]; present {
+		var services []CustomService
+		if err := json.Unmarshal(raw, &services); err != nil || services == nil {
+			return Settings{}, invalidField("customServices")
+		}
+		hosts := make(map[string]bool, len(services))
+		for _, service := range services {
+			service, err := validateCustomService(service)
+			if err != nil {
+				return Settings{}, err
+			}
+			key := customHostKey(service.Host)
+			if hosts[key] {
+				return Settings{}, duplicateCustomHost()
+			}
+			hosts[key] = true
+			s.custom = append(s.custom, service)
+		}
+		if err := s.checkSettingsSize(); err != nil {
+			return Settings{}, err
 		}
 	}
 	return s, nil

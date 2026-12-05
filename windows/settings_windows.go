@@ -45,6 +45,14 @@ const (
 	idPreferences  = 207
 	idBackToRules  = 208
 	idSiteSelector = 209
+	idAddService   = 210
+	idEditService  = 211
+	idDropService  = 212
+	idSaveService  = 213
+	idCancelEdit   = 214
+	idServiceName  = 215
+	idServiceHost  = 216
+	idServiceKeys  = 217
 	firstRule      = 220
 	wmStartupDone  = 0x8002
 	wmDropdownDone = 0x8003
@@ -77,9 +85,19 @@ type settingsUI struct {
 	dropdowns                     [2]dropdownState
 	controls                      []settingsControl
 	site                          core.Site
+	customIndex                   int
+	editingCustom                 bool
+	editingIndex                  int
 	siteList                      uintptr
-	sitesByName                   []core.Site
+	siteEntries                   []siteListEntry
+	addService                    uintptr
+	customView, customEditor      []uintptr
+	customName, customHost        uintptr
+	customKeys                    uintptr
+	customTitle, customHostText   uintptr
+	customKeysText                uintptr
 	ruleButtons                   []uintptr
+	rulesTitle                    uintptr
 	unknown, note                 uintptr
 	embedded, login               uintptr
 	startupResult                 chan error
@@ -144,6 +162,7 @@ const (
 
 func (app *application) buildSettings() {
 	ui := &app.ui
+	ui.customIndex = -1
 	app.buildRulesPage()
 	ui.preferencesStart = len(ui.controls)
 	app.buildPreferencesPage()
@@ -155,7 +174,7 @@ func (app *application) buildSettings() {
 
 func (app *application) buildRulesPage() {
 	ui := &app.ui
-	app.control("STATIC", "削除するパラメータ", 0, 0, rulesLeft, 24, 288, 24, true)
+	ui.rulesTitle = app.control("STATIC", "削除するパラメータ", 0, 0, rulesLeft, 24, 288, 24, true)
 	ui.preferencesButton = app.control("BUTTON", "設定", push, idPreferences, mainWidth-pageMargin-88, 16, 88, 32, false)
 	app.buildSiteList()
 	maxRules := 0
@@ -171,6 +190,7 @@ func (app *application) buildRulesPage() {
 		rulesLeft, 0, rulesWidth, ruleHeight, false)
 	ui.note = app.control("STATIC", "動画IDとプレイリスト自体のIDは常に保持", 0, 0,
 		rulesLeft, 0, rulesWidth, 26, false)
+	app.buildCustomServiceControls()
 }
 
 func (app *application) buildPreferencesPage() {
@@ -216,7 +236,11 @@ func (app *application) showPreferences(preferences bool) {
 	}
 	for _, control := range ui.controls[start:end] {
 		// Site-specific visibility is managed by showSite.
-		if control.handle != ui.note && control.handle != ui.unknown && !slices.Contains(ui.ruleButtons, control.handle) {
+		if control.handle != ui.note && control.handle != ui.unknown &&
+			control.handle != ui.rulesTitle &&
+			!slices.Contains(ui.ruleButtons, control.handle) &&
+			!slices.Contains(ui.customView, control.handle) &&
+			!slices.Contains(ui.customEditor, control.handle) {
 			showWindow.Call(control.handle, 5)
 		}
 	}
@@ -228,6 +252,8 @@ func (app *application) focusPageNavigation() {
 	target := app.ui.preferencesButton
 	if app.ui.preferences {
 		target = app.ui.backButton
+	} else if app.ui.editingCustom {
+		target = app.ui.customName
 	}
 	user32.NewProc("SetFocus").Call(target)
 }
@@ -321,13 +347,24 @@ func (app *application) layoutSettings() {
 func (app *application) refreshSettings() {
 	check(app.ui.embedded, app.settings.EmbeddedURLs)
 	app.refreshStartupCheckbox()
-	app.showSite(app.ui.site)
+	if app.ui.customIndex >= 0 && app.ui.customIndex < app.settings.CustomServiceCount() {
+		app.showCustomService(app.ui.customIndex)
+	} else {
+		app.showSite(app.ui.site)
+	}
 }
 
 func (app *application) showSite(site core.Site) {
 	ui := &app.ui
 	ui.site = site
+	ui.customIndex = -1
 	ui.selectSiteListRow(site)
+	if !ui.preferences && !ui.editingCustom {
+		showWindow.Call(ui.rulesTitle, 5)
+	} else {
+		showWindow.Call(ui.rulesTitle, 0)
+	}
+	app.showCustomServiceControls(false)
 	setText := user32.NewProc("SetWindowTextW")
 	rules := site.Rules()
 	for i, button := range ui.ruleButtons {
@@ -337,20 +374,20 @@ func (app *application) showSite(site core.Site) {
 		}
 		setText.Call(button, uintptr(unsafe.Pointer(wide(rules[i].Label))))
 		check(button, app.settings.Removes(site, rules[i]))
-		if !ui.preferences {
+		if !ui.preferences && !ui.editingCustom {
 			showWindow.Call(button, 5)
 		}
 	}
 	allowsUnknown := site.AllowsRemovingUnknown()
 	check(ui.unknown, app.settings.RemovesUnknown(site))
 	unknownVisibility := uintptr(0)
-	if allowsUnknown && !ui.preferences {
+	if allowsUnknown && !ui.preferences && !ui.editingCustom {
 		unknownVisibility = 5
 	}
 	showWindow.Call(ui.unknown, unknownVisibility)
 	app.positionSiteFooter(len(rules))
 	var noteVisibility uintptr
-	if site == core.YouTube && !ui.preferences {
+	if site == core.YouTube && !ui.preferences && !ui.editingCustom {
 		noteVisibility = 5 // SW_SHOW
 	}
 	showWindow.Call(ui.note, noteVisibility)
@@ -389,6 +426,9 @@ func (app *application) settingsCommand(id, notification int, control uintptr) {
 	if notification != 0 || control == 0 {
 		return
 	}
+	if app.customServiceCommand(id) {
+		return
+	}
 	selected, _, _ := sendMessage.Call(control, 0x00f0, 0, 0) // BM_GETCHECK
 	enabled := selected == 1
 	site := app.ui.site
@@ -406,9 +446,9 @@ func (app *application) settingsCommand(id, notification int, control uintptr) {
 	case id == idImport || id == idExport:
 		app.transferSettings(id == idExport)
 		return
-	case id == idUnknown:
+	case id == idUnknown && app.ui.customIndex < 0:
 		next = next.WithRemovedUnknown(site, enabled)
-	case id >= firstRule && id < firstRule+len(site.Rules()):
+	case app.ui.customIndex < 0 && id >= firstRule && id < firstRule+len(site.Rules()):
 		next = next.WithRemoved(site, site.Rules()[id-firstRule], enabled)
 	default:
 		return
@@ -616,6 +656,10 @@ func (app *application) transferSettings(export bool) {
 		}
 	default:
 		var next core.Settings
+		selectedHost := ""
+		if app.ui.customIndex >= 0 && app.ui.customIndex < app.settings.CustomServiceCount() {
+			selectedHost = app.settings.CustomService(app.ui.customIndex).Host
+		}
 		if err == nil {
 			next, err = readSettings(path)
 		}
@@ -623,6 +667,17 @@ func (app *application) transferSettings(export bool) {
 			"現在のURL整理設定を置き換えますか？", 0x124) == 6 {
 			err = app.saveSettings(next)
 			if err == nil {
+				app.ui.customIndex = -1
+				for i := 0; i < next.CustomServiceCount(); i++ {
+					if strings.EqualFold(strings.TrimPrefix(next.CustomService(i).Host, "www."),
+						strings.TrimPrefix(selectedHost, "www.")) && selectedHost != "" {
+						app.ui.customIndex = i
+						break
+					}
+				}
+				app.ui.editingCustom = false
+				user32.NewProc("EnableWindow").Call(app.ui.siteList, 1)
+				app.refreshSiteList()
 				app.refreshSettings()
 			}
 		}

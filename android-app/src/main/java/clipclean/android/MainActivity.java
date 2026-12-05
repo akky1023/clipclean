@@ -13,12 +13,14 @@ import android.view.ViewGroup;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
+import android.text.InputType;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -44,8 +46,7 @@ public final class MainActivity extends Activity {
         super.onCreate(state);
         store = new LocalSettings(this);
         settings = store.load();
-        selectedSite = state == null ? 0 : Math.max(0, Math.min(
-                state.getInt("selectedSite"), Mobile.siteCount() - 1));
+        selectedSite = state == null ? 0 : clampSite(state.getInt("selectedSite"), settings);
         render(state == null ? 0 : state.getInt("scrollPosition"));
     }
 
@@ -97,8 +98,11 @@ public final class MainActivity extends Activity {
         TextView ruleHeading = heading("削除するパラメータ", 20);
         ruleHeading.setPadding(0, dp(16), 0, 0);
         content.addView(ruleHeading);
-        String[] siteLabels = new String[Mobile.siteCount()];
-        for (int i = 0; i < siteLabels.length; i++) siteLabels[i] = Mobile.siteLabel(i);
+        String[] siteLabels = new String[siteCount(settings)];
+        for (int i = 0; i < Mobile.siteCount(); i++) siteLabels[i] = Mobile.siteLabel(i);
+        for (int i = 0; i < settings.customServiceCount(); i++) {
+            siteLabels[(int) Mobile.siteCount() + i] = settings.customServiceName(i);
+        }
         Spinner sites = new Spinner(this);
         sites.setId(View.generateViewId());
         TextView serviceLabel = new TextView(this);
@@ -113,6 +117,29 @@ public final class MainActivity extends Activity {
         content.addView(sites, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
 
+        LinearLayout serviceActions = new LinearLayout(this);
+        serviceActions.setOrientation(LinearLayout.VERTICAL);
+        Button addService = new Button(this);
+        addService.setText(R.string.add_custom_service);
+        addService.setOnClickListener(view -> editCustomService(-1));
+        serviceActions.addView(addService, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout customActions = new LinearLayout(this);
+        Button editService = new Button(this);
+        editService.setText(R.string.edit_service);
+        Button deleteService = new Button(this);
+        deleteService.setText(R.string.delete_service);
+        boolean selectedCustomService = customServiceIndex(selectedSite) >= 0;
+        customActions.setVisibility(selectedCustomService ? View.VISIBLE : View.GONE);
+        editService.setOnClickListener(view -> editCustomService(customServiceIndex(selectedSite)));
+        deleteService.setOnClickListener(view -> deleteCustomService(customServiceIndex(selectedSite)));
+        customActions.addView(editService, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        customActions.addView(deleteService, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        serviceActions.addView(customActions);
+        content.addView(serviceActions);
+
         LinearLayout rules = new LinearLayout(this);
         rules.setOrientation(LinearLayout.VERTICAL);
         content.addView(rules);
@@ -121,6 +148,8 @@ public final class MainActivity extends Activity {
             @Override public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
                 if (position == selectedSite) return;
                 selectedSite = position;
+                boolean custom = customServiceIndex(position) >= 0;
+                customActions.setVisibility(custom ? View.VISIBLE : View.GONE);
                 renderRules(rules, position);
             }
 
@@ -132,6 +161,18 @@ public final class MainActivity extends Activity {
 
     private void renderRules(LinearLayout content, int site) {
         content.removeAllViews();
+        int customIndex = customServiceIndex(site);
+        if (customIndex >= 0) {
+            TextView host = new TextView(this);
+            host.setText(getString(R.string.custom_service_host,
+                    settings.customServiceHost(customIndex)));
+            content.addView(host);
+            TextView parameters = new TextView(this);
+            parameters.setText(getString(R.string.custom_service_parameters,
+                    settings.customServiceParameters(customIndex).replace(' ', '\n')));
+            content.addView(parameters);
+            return;
+        }
         for (int j = 0; j < Mobile.ruleCount(site); j++) {
             int rule = j;
             addSwitch(content, Mobile.ruleLabel(site, rule), settings.removes(site, rule),
@@ -176,6 +217,142 @@ public final class MainActivity extends Activity {
 
     private int dp(int value) {
         return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private int siteCount(Settings value) {
+        return (int) Mobile.siteCount() + value.customServiceCount();
+    }
+
+    private int clampSite(int site, Settings value) {
+        return Math.max(0, Math.min(site, siteCount(value) - 1));
+    }
+
+    private int customServiceIndex(int site) {
+        int index = site - (int) Mobile.siteCount();
+        return index >= 0 && index < settings.customServiceCount() ? index : -1;
+    }
+
+    private void editCustomService(int index) {
+        boolean editing = index >= 0 && index < settings.customServiceCount();
+        LinearLayout fields = new LinearLayout(this);
+        fields.setOrientation(LinearLayout.VERTICAL);
+        fields.setPadding(dp(24), dp(8), dp(24), 0);
+        TextView nameLabel = fieldLabel(R.string.service_name_label);
+        EditText name = formField(R.string.service_name_label, InputType.TYPE_CLASS_TEXT);
+        nameLabel.setLabelFor(name.getId());
+        fields.addView(nameLabel);
+        fields.addView(name);
+        TextView hostLabel = fieldLabel(R.string.service_host_label);
+        EditText host = formField(R.string.service_host_label, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        hostLabel.setLabelFor(host.getId());
+        fields.addView(hostLabel);
+        fields.addView(host);
+        TextView hostHelp = new TextView(this);
+        hostHelp.setText(R.string.service_host_help);
+        fields.addView(hostHelp);
+        TextView parametersLabel = fieldLabel(R.string.service_parameters_label);
+        EditText parameters = formField(R.string.service_parameters_label, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        parametersLabel.setLabelFor(parameters.getId());
+        fields.addView(parametersLabel);
+        fields.addView(parameters);
+        TextView parameterHelp = new TextView(this);
+        parameterHelp.setText(R.string.service_parameters_help);
+        fields.addView(parameterHelp);
+        TextView formError = new TextView(this);
+        formError.setTextColor(getColor(android.R.color.holo_red_dark));
+        fields.addView(formError);
+        if (editing) {
+            name.setText(settings.customServiceName(index));
+            host.setText(settings.customServiceHost(index));
+            parameters.setText(settings.customServiceParameters(index));
+        }
+        ScrollView formScroll = new ScrollView(this);
+        formScroll.addView(fields);
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(editing ? R.string.edit_service : R.string.add_custom_service)
+                .setView(formScroll)
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(editing ? R.string.save : R.string.add, null)
+                .create();
+        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                .setOnClickListener(view -> {
+                    String serviceName = name.getText().toString().trim();
+                    String serviceHost = host.getText().toString().trim();
+                    name.setError(null);
+                    host.setError(null);
+                    parameters.setError(null);
+                    formError.setText("");
+                    if (serviceName.isEmpty() || serviceHost.isEmpty()
+                            || parameters.getText().toString().trim().isEmpty()) {
+                        formError.setText(getString(R.string.required_field));
+                        formScroll.post(() -> formScroll.fullScroll(View.FOCUS_DOWN));
+                        if (serviceName.isEmpty()) name.setError(getString(R.string.required_field));
+                        if (serviceHost.isEmpty()) host.setError(getString(R.string.required_field));
+                        if (parameters.getText().toString().trim().isEmpty()) {
+                            parameters.setError(getString(R.string.required_field));
+                        }
+                        return;
+                    }
+                    String serviceParameters = parameters.getText().toString();
+                    int scrollPosition = scroll.getScrollY();
+                    try {
+                        Settings next = settings.withCustomService(index, serviceName,
+                                serviceHost, serviceParameters);
+                        if (!store.save(next)) {
+                        showFormError(formError, formScroll, getString(R.string.settings_save_failed));
+                            return;
+                        }
+                        settings = next;
+                        if (!editing) selectedSite = (int) Mobile.siteCount() + next.customServiceCount() - 1;
+                        render(scrollPosition);
+                        dialog.dismiss();
+                    } catch (Exception e) {
+                        showFormError(formError, formScroll,
+                                getString(R.string.service_save_failed, e.getMessage()));
+                    }
+                }));
+        dialog.show();
+    }
+
+    private EditText formField(int hint, int inputType) {
+        EditText field = new EditText(this);
+        field.setId(View.generateViewId());
+        field.setInputType(inputType);
+        field.setSingleLine(hint != R.string.service_parameters_label);
+        field.setMinHeight(dp(48));
+        return field;
+    }
+
+    private TextView fieldLabel(int label) {
+        TextView view = new TextView(this);
+        view.setText(label);
+        return view;
+    }
+
+    private void showFormError(TextView error, ScrollView form, String text) {
+        error.setText(text);
+        form.post(() -> form.fullScroll(View.FOCUS_DOWN));
+    }
+
+    private void deleteCustomService(int index) {
+        if (index < 0 || index >= settings.customServiceCount()) return;
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.delete_service)
+                .setMessage(getString(R.string.delete_service_confirmation,
+                        settings.customServiceName(index)))
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.delete, (dialog, which) -> {
+                    int scrollPosition = scroll.getScrollY();
+                    Settings next = settings.withoutCustomService(index);
+                    if (!store.save(next)) {
+                        message("設定を保存できませんでした");
+                        return;
+                    }
+                    settings = next;
+                    selectedSite = Math.min(selectedSite, siteCount(next) - 1);
+                    render(scrollPosition);
+                })
+                .show();
     }
 
     private boolean update(UnaryOperator<Settings> change) {
@@ -232,13 +409,29 @@ public final class MainActivity extends Activity {
                         .setMessage("現在のURL整理設定を置き換えますか？")
                         .setNegativeButton("キャンセル", null)
                         .setPositiveButton("置き換える", (dialog, which) -> {
-                            if (update(current -> imported)) render(scroll.getScrollY());
+                            int nextSelection = selectionAfterImport(settings, imported);
+                            if (update(current -> imported)) {
+                                selectedSite = nextSelection;
+                                render(scroll.getScrollY());
+                            }
                         })
                         .show();
             } catch (IOException | IllegalArgumentException | SecurityException e) {
                 message("設定をインポートできませんでした");
             }
         }
+    }
+
+    private int selectionAfterImport(Settings current, Settings imported) {
+        int customIndex = customServiceIndex(selectedSite);
+        if (customIndex < 0) return clampSite(selectedSite, imported);
+        String host = current.customServiceHost(customIndex);
+        for (int i = 0; i < imported.customServiceCount(); i++) {
+            if (host.equals(imported.customServiceHost(i))) {
+                return (int) Mobile.siteCount() + i;
+            }
+        }
+        return 0;
     }
 
     private Settings readSettings(Uri uri) throws IOException {

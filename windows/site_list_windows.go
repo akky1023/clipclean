@@ -12,11 +12,18 @@ import (
 const (
 	siteRowHeight      = 34
 	lbAddString        = 0x0180
+	lbResetContent     = 0x0184
 	lbSetCurSel        = 0x0186
 	lbGetCurSel        = 0x0188
 	lbSetItemHeight    = 0x01a0
 	lbnSelectionChange = 1
 )
+
+type siteListEntry struct {
+	label       string
+	site        core.Site
+	customIndex int // -1 for a built-in service.
+}
 
 var (
 	readDrawItem  = kernel32.NewProc("RtlMoveMemory")
@@ -44,19 +51,49 @@ func (app *application) buildSiteList() {
 	app.control("STATIC", "サービス", 0, 0, pageMargin, 24, width, 24, true)
 	ui.siteList = app.control("LISTBOX", "", listStyle, idSiteSelector, pageMargin, 60,
 		width, 282, false)
+	app.refreshSiteList()
+}
+
+func (app *application) refreshSiteList() {
+	ui := &app.ui
+	ui.siteEntries = ui.siteEntries[:0]
 	for i := 0; i < core.SiteCount(); i++ {
-		ui.sitesByName = append(ui.sitesByName, core.Site(i))
+		site := core.Site(i)
+		ui.siteEntries = append(ui.siteEntries, siteListEntry{label: site.Label(), site: site, customIndex: -1})
 	}
-	slices.SortStableFunc(ui.sitesByName, func(a, b core.Site) int {
-		return cmp.Compare(strings.ToLower(a.Label()), strings.ToLower(b.Label()))
+	for i := 0; i < app.settings.CustomServiceCount(); i++ {
+		service := app.settings.CustomService(i)
+		ui.siteEntries = append(ui.siteEntries, siteListEntry{label: service.Name, customIndex: i})
+	}
+	slices.SortStableFunc(ui.siteEntries, func(a, b siteListEntry) int {
+		return cmp.Compare(strings.ToLower(a.label), strings.ToLower(b.label))
 	})
-	for _, site := range ui.sitesByName {
-		sendMessage.Call(ui.siteList, lbAddString, 0, uintptr(unsafe.Pointer(wide(site.Label()))))
+	sendMessage.Call(ui.siteList, lbResetContent, 0, 0)
+	for _, entry := range ui.siteEntries {
+		sendMessage.Call(ui.siteList, lbAddString, 0, uintptr(unsafe.Pointer(wide(entry.label))))
+	}
+	if ui.customIndex >= 0 && ui.customIndex < app.settings.CustomServiceCount() {
+		ui.selectCustomListRow(ui.customIndex)
+	} else {
+		ui.selectSiteListRow(ui.site)
 	}
 }
 
 func (ui *settingsUI) selectSiteListRow(site core.Site) {
-	row := slices.Index(ui.sitesByName, site)
+	row := slices.IndexFunc(ui.siteEntries, func(entry siteListEntry) bool {
+		return entry.customIndex < 0 && entry.site == site
+	})
+	ui.selectListRow(row)
+}
+
+func (ui *settingsUI) selectCustomListRow(index int) {
+	row := slices.IndexFunc(ui.siteEntries, func(entry siteListEntry) bool {
+		return entry.customIndex == index
+	})
+	ui.selectListRow(row)
+}
+
+func (ui *settingsUI) selectListRow(row int) {
 	if row < 0 {
 		return
 	}
@@ -69,8 +106,13 @@ func (ui *settingsUI) selectSiteListRow(site core.Site) {
 func (app *application) selectSiteFromList() {
 	ui := &app.ui
 	row, _, _ := sendMessage.Call(ui.siteList, lbGetCurSel, 0, 0)
-	if row < uintptr(len(ui.sitesByName)) && ui.sitesByName[row] != ui.site {
-		app.showSite(ui.sitesByName[row])
+	if row < uintptr(len(ui.siteEntries)) {
+		entry := ui.siteEntries[row]
+		if entry.customIndex >= 0 {
+			app.showCustomService(entry.customIndex)
+		} else {
+			app.showSite(entry.site)
+		}
 	}
 }
 
@@ -97,7 +139,7 @@ func (app *application) drawSiteListRow(address uintptr) {
 	}
 	fillRect.Call(item.dc, uintptr(unsafe.Pointer(&item.bounds)), brush)
 
-	if item.itemID < uint32(len(app.ui.sitesByName)) {
+	if item.itemID < uint32(len(app.ui.siteEntries)) {
 		font := app.ui.font
 		if font == 0 {
 			font = stockGUIFont()
@@ -107,7 +149,7 @@ func (app *application) drawSiteListRow(address uintptr) {
 		textBounds := item.bounds
 		textBounds.left += int32(app.ui.scale(10))
 		textBounds.right -= int32(app.ui.scale(8))
-		label := app.ui.sitesByName[item.itemID].Label()
+		label := app.ui.siteEntries[item.itemID].label
 		const textFlags = 0x8824 // DT_END_ELLIPSIS | DT_NOPREFIX | DT_SINGLELINE | DT_VCENTER
 		drawText.Call(item.dc, uintptr(unsafe.Pointer(wide(label))), ^uintptr(0),
 			uintptr(unsafe.Pointer(&textBounds)), textFlags)

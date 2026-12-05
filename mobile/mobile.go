@@ -1,6 +1,10 @@
 package mobile
 
-import "net.neomenia/clipclean/core"
+import (
+	"strings"
+
+	"net.neomenia/clipclean/core"
+)
 
 const (
 	MaxSettingsBytes = core.MaxSettingsBytes
@@ -60,6 +64,32 @@ func (s *Settings) WithRemoved(site, rule int32, enabled bool) *Settings {
 
 func (s *Settings) WithRemovedUnknown(site int32, enabled bool) *Settings {
 	return &Settings{s.value.WithRemovedUnknown(core.Site(site), enabled)}
+}
+
+func (s *Settings) CustomServiceCount() int32 { return int32(s.value.CustomServiceCount()) }
+
+func (s *Settings) CustomServiceName(index int32) string {
+	return s.value.CustomService(int(index)).Name
+}
+
+func (s *Settings) CustomServiceHost(index int32) string {
+	return s.value.CustomService(int(index)).Host
+}
+
+func (s *Settings) CustomServiceParameters(index int32) string {
+	return strings.Join(s.value.CustomService(int(index)).Parameters, " ")
+}
+
+func (s *Settings) WithCustomService(index int32, name, host, parameters string) (*Settings, error) {
+	next, err := s.value.WithCustomService(int(index), name, host, parameters)
+	if err != nil {
+		return nil, err
+	}
+	return &Settings{next}, nil
+}
+
+func (s *Settings) WithoutCustomService(index int32) *Settings {
+	return &Settings{s.value.WithoutCustomService(int(index))}
 }
 
 type Result struct {
