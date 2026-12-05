@@ -42,14 +42,14 @@ func (app *application) buildServiceControls() {
 		app.control("STATIC", "対象のホスト名・URL", 0, 0, rulesLeft, 115, rulesWidth, 24, false))
 	ui.serviceHosts = app.control("EDIT", "", serviceLinesStyle, idServiceHost, rulesLeft, 140, rulesWidth, 53, false)
 	ui.serviceEditor = append(ui.serviceEditor, ui.serviceHosts,
-		app.control("STATIC", "改行で区切る。URLはホスト名として登録。", 0, 0, rulesLeft, 197, rulesWidth, 23, false),
+		app.control("STATIC", "URLはホスト名登録。URL正規表現は /.../ で囲む。", 0, 0, rulesLeft, 197, rulesWidth, 23, false),
 		app.control("STATIC", "パラメータ名", 0, 0, rulesLeft, 227, rulesWidth-158, 24, false))
 	ui.serviceParameters = app.control("EDIT", "", serviceLinesStyle, idServiceKeys, rulesLeft, 253, rulesWidth, 58, false)
 	ui.regexHelpButton = app.control("BUTTON", "正規表現のヘルプ", push, idRegexHelp,
 		rulesLeft+rulesWidth-148, 219, 148, 30, false)
 	ui.serviceEditor = append(ui.serviceEditor, ui.serviceParameters,
 		ui.regexHelpButton,
-		app.control("STATIC", "名前は改行やカンマで区切る。末尾の * は前方一致。", 0, 0, rulesLeft, 315, rulesWidth, 24, false),
+		app.control("STATIC", "名前は改行やカンマで区切る。正規表現は /.../ で囲む。", 0, 0, rulesLeft, 315, rulesWidth, 24, false),
 		app.control("BUTTON", "保存", push, idSaveService, rulesLeft, 352, 108, 32, false),
 		app.control("BUTTON", "キャンセル", push, idCancelEdit, rulesLeft+120, 352, 108, 32, false))
 	for _, field := range []uintptr{ui.serviceName, ui.serviceHosts, ui.serviceParameters} {
@@ -63,12 +63,12 @@ func (app *application) buildRegexHelpPage() {
 	app.control("STATIC", "正規表現のヘルプ", 0, 0, left, 24, 288, 28, true)
 	ui.regexHelpBack = app.control("BUTTON", "戻る", push, idRegexHelpBack, mainWidth-pageMargin-88, 16, 88, 32, false)
 	app.control("STATIC", "正規表現は 1 行に 1 つずつ入力します。", 0, 0, left, 70, width, 24, false)
-	app.control("STATIC", "行の先頭に「regex: 」を付けます（コロンの後ろに半角スペース）。", 0, 0, left, 99, width, 24, false)
+	app.control("STATIC", "正規表現の前後を / で囲みます。", 0, 0, left, 99, width, 24, false)
 	app.control("STATIC", "パラメータ名全体が一致すると削除されます。", 0, 0, left, 128, width, 24, false)
 	app.control("STATIC", "入力例", 0, 0, left, 177, width, 24, true)
-	app.control("STATIC", "regex: (utm|pk)_[a-z]+", staticNoPrefix, 0, left, 208, width, 24, false)
+	app.control("STATIC", "/(utm|pk)_[a-z]+/", staticNoPrefix, 0, left, 208, width, 24, false)
 	app.control("STATIC", "utm_source や pk_campaign に一致します。", 0, 0, left, 236, width, 24, false)
-	app.control("STATIC", "regex: track_[0-9]{2,4}", staticNoPrefix, 0, left, 281, width, 24, false)
+	app.control("STATIC", "/track_[0-9]{2,4}/", staticNoPrefix, 0, left, 281, width, 24, false)
 	app.control("STATIC", "track_ に続く数字が 2〜4 桁の名前に一致します。", 0, 0, left, 309, width, 24, false)
 }
 

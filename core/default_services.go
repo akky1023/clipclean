@@ -6,7 +6,6 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-	"unicode"
 )
 
 // These are the editable host lists. Unedited services continue to use siteFor,
@@ -85,7 +84,7 @@ func (s Settings) DefaultServiceParameterDetail(site Site, parameterIndex int) s
 		return ""
 	}
 	for _, rule := range sites[site].rules {
-		if entries[parameterIndex] == rule.ID {
+		if entries[parameterIndex] == rule.ID || rule.ID == utm.ID && entries[parameterIndex] == "/"+utmRegex+"/" {
 			return rule.Label
 		}
 	}
@@ -101,28 +100,7 @@ func (s Settings) WithDefaultService(site Site, name, hosts, parameters string) 
 	if len(name)+len(hosts)+len(parameters) > MaxSettingsBytes {
 		return s, errors.New("設定ファイルが大きすぎます")
 	}
-	var hostList []string
-	for _, entry := range strings.Fields(hosts) {
-		if strings.Contains(entry, "://") {
-			hostList = append(hostList, entry)
-		} else {
-			hostList = append(hostList, strings.FieldsFunc(entry, parameterSeparator)...)
-		}
-	}
-	if len(hostList) == 0 {
-		return s, invalidCustomHost()
-	}
-	service := CustomService{Name: name, Host: hostList[0], AdditionalHosts: hostList[1:]}
-	for line := range strings.SplitSeq(parameters, "\n") {
-		line = strings.TrimSuffix(line, "\r")
-		if expression, ok := strings.CutPrefix(strings.TrimLeftFunc(line, unicode.IsSpace), regexEntryPrefix); ok {
-			service.ParameterRegex = append(service.ParameterRegex, expression)
-		} else {
-			service.Parameters = append(service.Parameters, strings.FieldsFunc(line, parameterSeparator)...)
-		}
-	}
-	var err error
-	service, err = validateService(service, site)
+	service, err := parseService(name, hosts, parameters, site)
 	if err != nil {
 		return s, err
 	}
@@ -134,7 +112,8 @@ func (s Settings) WithDefaultService(site Site, name, hosts, parameters string) 
 		}
 	}
 	for _, expression := range service.ParameterRegex {
-		if slices.Contains(previous.DisabledParameterRegex, expression) {
+		if slices.Contains(previous.DisabledParameterRegex, expression) ||
+			expression == utmRegex && slices.Contains(previous.DisabledParameters, utm.ID) {
 			service.DisabledParameterRegex = append(service.DisabledParameterRegex, expression)
 		}
 	}
@@ -253,14 +232,14 @@ func cloneCustomService(service CustomService) CustomService {
 	return service
 }
 
-func (s Settings) defaultSiteFor(host, path string) (Site, bool) {
+func (s Settings) defaultSiteFor(host, path, input string) (Site, bool) {
 	site, pathOK := siteFor(host, path)
 	if validDefaultSite(site) {
 		if s.defaultDeleted[site] {
-			return siteCount, false
+			return site, false
 		}
-		if overlay := s.defaultService[site]; overlay != nil && !serviceHasHost(*overlay, host) {
-			return siteCount, false
+		if overlay := s.defaultService[site]; overlay != nil && !serviceHasHost(*overlay, host) && !overlay.matchesURL(input) {
+			return site, false
 		}
 		return site, pathOK
 	}
@@ -304,22 +283,13 @@ func (s Settings) shouldRemoveDefault(site Site, host, path, name, rawValue stri
 	if host == "t.co" && (name == "s" || name == "t") {
 		return service.RemoveUnknown
 	}
-	if defaultMatches(service, name, true) {
+	if service.matchesParameterWithState(name, true) {
 		return false
 	}
-	if defaultMatches(service, name, false) {
+	if service.matchesParameterWithState(name, false) {
 		return !shortShareOnly
 	}
 	return name != "" && service.RemoveUnknown
-}
-
-func defaultMatches(service CustomService, name string, disabled bool) bool {
-	if service.matchesParameterWithState(name, disabled) {
-		return true
-	}
-	return strings.HasPrefix(strings.ToLower(name), "utm_") &&
-		slices.Contains(service.Parameters, "utm_*") &&
-		slices.Contains(service.DisabledParameters, "utm_*") == disabled
 }
 
 func defaultProtectedParameter(site Site, path, name, rawValue string) bool {

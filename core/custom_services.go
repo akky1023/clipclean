@@ -22,9 +22,8 @@ type CustomService struct {
 	DisabledParameterRegex []string `json:"disabledParameterRegex,omitempty"`
 	RemoveUnknown          bool     `json:"removeUnknown,omitempty"`
 	regex                  []*regexp.Regexp
+	urlRegex               []*regexp.Regexp
 }
-
-const regexEntryPrefix = "regex: "
 
 var hostLabel = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
 
@@ -34,8 +33,13 @@ func (s CustomService) HostList() []string {
 
 func (s CustomService) ParameterEntries() []string {
 	entries := slices.Clone(s.Parameters)
+	for i, entry := range entries {
+		if entry == utm.ID {
+			entries[i] = "/" + utmRegex + "/"
+		}
+	}
 	for _, expression := range s.ParameterRegex {
-		entries = append(entries, regexEntryPrefix+expression)
+		entries = append(entries, "/"+expression+"/")
 	}
 	return entries
 }
@@ -71,27 +75,7 @@ func (s Settings) WithCustomService(index int, name, hosts, parameters string) (
 	if len(name)+len(hosts)+len(parameters) > MaxSettingsBytes {
 		return s, errors.New("設定ファイルが大きすぎます")
 	}
-	var hostList []string
-	for _, entry := range strings.Fields(hosts) {
-		if strings.Contains(entry, "://") {
-			hostList = append(hostList, entry)
-		} else {
-			hostList = append(hostList, strings.FieldsFunc(entry, parameterSeparator)...)
-		}
-	}
-	if len(hostList) == 0 {
-		return s, invalidCustomHost()
-	}
-	service := CustomService{Name: name, Host: hostList[0], AdditionalHosts: hostList[1:]}
-	for line := range strings.SplitSeq(parameters, "\n") {
-		line = strings.TrimSuffix(line, "\r")
-		if expression, ok := strings.CutPrefix(strings.TrimLeftFunc(line, unicode.IsSpace), regexEntryPrefix); ok {
-			service.ParameterRegex = append(service.ParameterRegex, expression)
-		} else {
-			service.Parameters = append(service.Parameters, strings.FieldsFunc(line, parameterSeparator)...)
-		}
-	}
-	service, err := validateCustomService(service)
+	service, err := parseService(name, hosts, parameters, siteCount)
 	if err != nil {
 		return s, err
 	}
@@ -140,7 +124,7 @@ func (s Settings) WithCustomService(index int, name, hosts, parameters string) (
 }
 
 // WithCustomServiceParameterRemoved changes a listed rule without changing the others.
-// Parameter indexes follow ParameterEntries: names/prefixes, then regular expressions.
+// Parameter indexes follow ParameterEntries: names, then regular expressions.
 func (s Settings) WithCustomServiceParameterRemoved(index, parameterIndex int, enabled bool) (Settings, error) {
 	if index < 0 || index >= len(s.custom) {
 		return s, errors.New("サービスが見つかりません")
@@ -201,8 +185,76 @@ func parameterSeparator(r rune) bool {
 	return unicode.IsSpace(r) || strings.ContainsRune(",、，", r)
 }
 
+func parseService(name, hosts, parameters string, site Site) (CustomService, error) {
+	var hostList []string
+	for line := range strings.SplitSeq(hosts, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "/") {
+			hostList = append(hostList, line)
+			continue
+		}
+		for _, entry := range strings.Fields(line) {
+			if strings.Contains(entry, "://") {
+				hostList = append(hostList, entry)
+			} else {
+				hostList = append(hostList, strings.FieldsFunc(entry, parameterSeparator)...)
+			}
+		}
+	}
+	if len(hostList) == 0 {
+		return CustomService{}, invalidCustomHost()
+	}
+	service := CustomService{Name: name, Host: hostList[0], AdditionalHosts: hostList[1:]}
+	for line := range strings.SplitSeq(parameters, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "/") {
+			expression, err := delimitedPattern(line)
+			if err != nil {
+				return CustomService{}, err
+			}
+			service.ParameterRegex = append(service.ParameterRegex, expression)
+		} else if line == "regex:" || strings.HasPrefix(line, "regex: ") {
+			return CustomService{}, errors.New("正規表現は /…/ で囲んで入力してください")
+		} else {
+			service.Parameters = append(service.Parameters, strings.FieldsFunc(line, parameterSeparator)...)
+		}
+	}
+	return validateService(service, site)
+}
+
+func delimitedPattern(entry string) (string, error) {
+	if len(entry) < 3 || !strings.HasSuffix(entry, "/") {
+		return "", errors.New("正規表現は /…/ で囲んで入力してください")
+	}
+	return entry[1 : len(entry)-1], nil
+}
+
 func validateCustomService(service CustomService) (CustomService, error) {
 	return validateService(service, siteCount)
+}
+
+func migrateLegacyParameters(service *CustomService, builtIn bool) {
+	parameters := make([]string, 0, len(service.Parameters))
+	for _, name := range service.Parameters {
+		var expression string
+		if prefix, ok := strings.CutSuffix(name, "*"); ok && validParameterName(prefix) {
+			expression = regexp.QuoteMeta(prefix) + "(?s:.*)"
+			if builtIn && name == utm.ID {
+				expression = utmRegex
+			}
+		} else if validParameterName(name) && (strings.HasPrefix(name, "/") || name == "regex:") {
+			expression = regexp.QuoteMeta(name)
+		} else {
+			parameters = append(parameters, name)
+			continue
+		}
+		service.ParameterRegex = append(service.ParameterRegex, expression)
+		if slices.Contains(service.DisabledParameters, name) {
+			service.DisabledParameterRegex = append(service.DisabledParameterRegex, expression)
+			service.DisabledParameters = setDisabled(service.DisabledParameters, name, false)
+		}
+	}
+	service.Parameters = parameters
 }
 
 func validateService(service CustomService, allowedSite Site) (CustomService, error) {
@@ -213,9 +265,23 @@ func validateService(service CustomService, allowedSite Site) (CustomService, er
 	hosts := make([]string, 0, 1+len(service.AdditionalHosts))
 	seenHosts := make(map[string]bool)
 	for _, input := range service.HostList() {
-		host, err := normalizeHostForSite(input, allowedSite)
-		if err != nil {
-			return CustomService{}, err
+		host := strings.TrimSpace(input)
+		var pattern *regexp.Regexp
+		if strings.HasPrefix(host, "/") {
+			expression, err := delimitedPattern(host)
+			if err != nil {
+				return CustomService{}, err
+			}
+			pattern, err = compileServicePattern(expression)
+			if err != nil {
+				return CustomService{}, err
+			}
+		} else {
+			var err error
+			host, err = normalizeHostForSite(host, allowedSite)
+			if err != nil {
+				return CustomService{}, err
+			}
 		}
 		key := customHostKey(host)
 		if allowedSite != siteCount {
@@ -224,6 +290,9 @@ func validateService(service CustomService, allowedSite Site) (CustomService, er
 		if !seenHosts[key] {
 			hosts = append(hosts, host)
 			seenHosts[key] = true
+			if pattern != nil {
+				service.urlRegex = append(service.urlRegex, pattern)
+			}
 		}
 	}
 	service.Host, service.AdditionalHosts = hosts[0], hosts[1:]
@@ -233,11 +302,8 @@ func validateService(service CustomService, allowedSite Site) (CustomService, er
 	parameters := make([]string, 0, len(service.Parameters))
 	seen := make(map[string]bool, len(service.Parameters))
 	for _, parameter := range service.Parameters {
-		name := strings.TrimSuffix(parameter, "*")
-		if name == "" || !utf8.ValidString(name) || strings.ContainsFunc(name, func(r rune) bool {
-			return parameterSeparator(r) || unicode.IsControl(r) || strings.ContainsRune("*?&#=", r)
-		}) {
-			return CustomService{}, errors.New("パラメータ名を確認してください（前方一致には末尾に * を付けます）")
+		if !validParameterName(parameter) || strings.HasPrefix(parameter, "/") || parameter == "regex:" {
+			return CustomService{}, errors.New("パラメータ名を確認してください（前方一致には /utm_.*/ のように正規表現を使います）")
 		}
 		if !seen[parameter] {
 			parameters = append(parameters, parameter)
@@ -251,12 +317,9 @@ func validateService(service CustomService, allowedSite Site) (CustomService, er
 		if seenRegex[expression] {
 			continue
 		}
-		if expression == "" || strings.ContainsAny(expression, "\r\n") {
-			return CustomService{}, errors.New("正規表現を1行で入力してください")
-		}
-		pattern, err := regexp.Compile(expression)
+		pattern, err := compileServicePattern(expression)
 		if err != nil {
-			return CustomService{}, fmt.Errorf("正規表現 %q を確認してください（%w）", expression, err)
+			return CustomService{}, err
 		}
 		// Prefer a full-name match even when a shorter alternative comes first.
 		pattern.Longest()
@@ -278,6 +341,23 @@ func validateService(service CustomService, allowedSite Site) (CustomService, er
 	service.DisabledParameters = uniqueEntries(service.DisabledParameters)
 	service.DisabledParameterRegex = uniqueEntries(service.DisabledParameterRegex)
 	return service, nil
+}
+
+func validParameterName(name string) bool {
+	return name != "" && utf8.ValidString(name) && !strings.ContainsFunc(name, func(r rune) bool {
+		return parameterSeparator(r) || unicode.IsControl(r) || strings.ContainsRune("*?&#=", r)
+	})
+}
+
+func compileServicePattern(expression string) (*regexp.Regexp, error) {
+	if expression == "" || strings.ContainsAny(expression, "\r\n") {
+		return nil, errors.New("正規表現を1行で入力してください")
+	}
+	pattern, err := regexp.Compile(expression)
+	if err != nil {
+		return nil, fmt.Errorf("正規表現 %q を確認してください（%w）", expression, err)
+	}
+	return pattern, nil
 }
 
 func uniqueEntries(entries []string) []string {
@@ -324,7 +404,7 @@ func normalizeHostForSite(input string, allowedSite Site) (string, error) {
 }
 
 func invalidCustomHost() error {
-	return errors.New("ホスト名または http(s) のURLを入力してください（例：example.com）")
+	return errors.New("ホスト名、http(s) のURL、または /…/ で囲んだ正規表現を入力してください")
 }
 
 func (s CustomService) registerHosts(registered map[string]bool) error {
@@ -349,7 +429,7 @@ func customHostKey(host string) string {
 	return strings.TrimPrefix(strings.TrimSuffix(host, "."), "www.")
 }
 
-func (s Settings) customServiceFor(host string) (CustomService, bool) {
+func (s Settings) customServiceForHost(host string) (CustomService, bool) {
 	key := customHostKey(host)
 	for _, service := range s.custom {
 		if customHostKey(service.Host) == key {
@@ -364,16 +444,32 @@ func (s Settings) customServiceFor(host string) (CustomService, bool) {
 	return CustomService{}, false
 }
 
+func (s CustomService) matchesURL(input string) bool {
+	return slices.ContainsFunc(s.urlRegex, func(pattern *regexp.Regexp) bool {
+		return pattern.MatchString(input)
+	})
+}
+
+func (s Settings) serviceForURL(input string) (Site, CustomService, bool) {
+	for i, overlay := range s.defaultService {
+		if overlay != nil && !s.defaultDeleted[i] && overlay.matchesURL(input) {
+			return Site(i), CustomService{}, true
+		}
+	}
+	for _, service := range s.custom {
+		if service.matchesURL(input) {
+			return siteCount, service, true
+		}
+	}
+	return siteCount, CustomService{}, false
+}
+
 func (s CustomService) matchesParameterWithState(name string, disabled bool) bool {
 	for _, parameter := range s.Parameters {
 		if slices.Contains(s.DisabledParameters, parameter) != disabled {
 			continue
 		}
-		if prefix, wildcard := strings.CutSuffix(parameter, "*"); wildcard {
-			if strings.HasPrefix(name, prefix) {
-				return true
-			}
-		} else if name == parameter {
+		if name == parameter {
 			return true
 		}
 	}

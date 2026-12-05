@@ -1,5 +1,7 @@
 package core
 
+import "regexp"
+
 type Site int
 
 const (
@@ -26,12 +28,15 @@ type siteDefinition struct {
 	rules []Rule
 }
 
+const utmRegex = `(?is:utm_.*)`
+
 var (
-	utm    = Rule{"utm_*", "アクセス解析（utm_*）", true}
-	fbclid = Rule{"fbclid", "広告クリックID（fbclid）", true}
-	gclid  = Rule{"gclid", "Google 広告クリックID（gclid）", true}
-	ttclid = Rule{"ttclid", "TikTok 広告クリックID（ttclid）", true}
-	sites  = [siteCount]siteDefinition{
+	utm        = Rule{"utm_*", "アクセス解析（/" + utmRegex + "/）", true}
+	utmPattern = regexp.MustCompile("^" + utmRegex)
+	fbclid     = Rule{"fbclid", "広告クリックID（fbclid）", true}
+	gclid      = Rule{"gclid", "Google 広告クリックID（gclid）", true}
+	ttclid     = Rule{"ttclid", "TikTok 広告クリックID（ttclid）", true}
+	sites      = [siteCount]siteDefinition{
 		{"x", "X", []Rule{
 			utm, fbclid,
 			{"s", "投稿の共有情報（s）", true},

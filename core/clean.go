@@ -97,14 +97,17 @@ func cleanURL(input string, settings Settings) (string, bool) {
 		return "", false
 	}
 	uri, err := url.Parse(input)
-	if err != nil || uri.User != nil || (uri.Scheme != "http" && uri.Scheme != "https") {
+	if err != nil || uri.Hostname() == "" || uri.User != nil || (uri.Scheme != "http" && uri.Scheme != "https") {
 		return "", false
 	}
 	host := strings.ToLower(uri.Hostname())
-	site, ok := settings.defaultSiteFor(host, uri.Path)
+	site, ok := settings.defaultSiteFor(host, uri.Path, input)
 	var custom CustomService
 	if site == siteCount {
-		custom, ok = settings.customServiceFor(host)
+		custom, ok = settings.customServiceForHost(host)
+		if !ok {
+			site, custom, ok = settings.serviceForURL(input)
+		}
 	}
 	if !ok || strings.ContainsAny(uri.Host, "[]") {
 		return "", false
@@ -185,7 +188,7 @@ func shouldRemove(site Site, host, path, name, rawValue string, settings Setting
 	shortShareOnly := host == "maps.app.goo.gl" && name != "g_st" ||
 		site == TikTok && !strings.HasPrefix(path, "/@") && name != "_r"
 	for _, rule := range sites[site].rules {
-		if rule.ID == name || rule.ID == "utm_*" && strings.HasPrefix(strings.ToLower(name), "utm_") {
+		if rule.ID == name || rule.ID == utm.ID && utmPattern.MatchString(name) {
 			// The shortener may point anywhere. X post metadata applies to X URLs only.
 			if host == "t.co" && (name == "s" || name == "t") {
 				break

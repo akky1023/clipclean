@@ -164,6 +164,7 @@ func DecodeSettings(data []byte) (Settings, error) {
 			if err := json.Unmarshal(raw, &service); err != nil {
 				return Settings{}, invalidField("service")
 			}
+			migrateLegacyParameters(&service, true)
 			service, err = validateService(service, Site(i))
 			if err != nil {
 				return Settings{}, err
@@ -178,6 +179,7 @@ func DecodeSettings(data []byte) (Settings, error) {
 		}
 		hosts := make(map[string]bool, len(services))
 		for _, service := range services {
+			migrateLegacyParameters(&service, false)
 			service, err := validateCustomService(service)
 			if err != nil {
 				return Settings{}, err

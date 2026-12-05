@@ -43,7 +43,7 @@ func TestDefaultServiceEditDeleteAndReset(t *testing.T) {
 	if got := decoded.DefaultServiceParameterDetail(YouTube, 4); got != sites[YouTube].rules[4].Label {
 		t.Fatalf("unexpected detail: %q", got)
 	}
-	edited, err := decoded.WithDefaultService(YouTube, "Video", "youtube.com\nexample.video", "si t custom_*\nregex: track_[0-9]+")
+	edited, err := decoded.WithDefaultService(YouTube, "Video", "youtube.com\nexample.video", "si t\n/custom_.*/\n/track_[0-9]+/")
 	if err != nil {
 		t.Fatal(err)
 	}
