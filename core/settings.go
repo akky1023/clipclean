@@ -25,7 +25,7 @@ func (s Settings) Removes(site Site, rule Rule) bool {
 }
 
 func (s Settings) RemovesUnknown(site Site) bool {
-	return s.removeUnknown[site]
+	return site.AllowsRemovingUnknown() && s.removeUnknown[site]
 }
 
 func (s Settings) WithRemoved(site Site, rule Rule, enabled bool) Settings {
@@ -39,7 +39,7 @@ func (s Settings) WithRemoved(site Site, rule Rule, enabled bool) Settings {
 }
 
 func (s Settings) WithRemovedUnknown(site Site, enabled bool) Settings {
-	s.removeUnknown[site] = enabled
+	s.removeUnknown[site] = site.AllowsRemovingUnknown() && enabled
 	return s
 }
 
@@ -116,14 +116,18 @@ func DecodeSettings(data []byte) (Settings, error) {
 		return Settings{}, err
 	}
 	for i, site := range sites {
+		if _, present := options[site.id]; !present && Site(i) > YouTube {
+			continue // Version 1 files written before this service was added.
+		}
 		entry, err := decodeObject(options[site.id], site.id)
 		if err != nil {
 			return Settings{}, err
 		}
-		s.removeUnknown[i], err = readBool(entry, "removeUnknown")
+		removeUnknown, err := readBool(entry, "removeUnknown")
 		if err != nil {
 			return Settings{}, err
 		}
+		s = s.WithRemovedUnknown(Site(i), removeUnknown)
 		rules, err := decodeObject(entry["remove"], "remove")
 		if err != nil {
 			return Settings{}, err

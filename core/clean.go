@@ -101,7 +101,7 @@ func cleanURL(input string, settings Settings) (string, bool) {
 		return "", false
 	}
 	host := strings.ToLower(uri.Hostname())
-	site, ok := siteFor(host)
+	site, ok := siteFor(host, uri.Path)
 	if !ok || strings.ContainsAny(uri.Host, "[]") {
 		return "", false
 	}
@@ -127,9 +127,9 @@ func cleanURL(input string, settings Settings) (string, bool) {
 	kept := entries[:0]
 	hasParameter := false
 	for _, entry := range entries {
-		key, _, _ := strings.Cut(entry, "=")
+		key, value, _ := strings.Cut(entry, "=")
 		name, _ := url.QueryUnescape(key)
-		if !shouldRemove(site, host, uri.Path, name, settings) {
+		if !shouldRemove(site, host, uri.Path, name, value, settings) {
 			kept = append(kept, entry)
 			hasParameter = hasParameter || entry != ""
 		}
@@ -148,7 +148,7 @@ func cleanURL(input string, settings Settings) (string, bool) {
 	return output, true
 }
 
-func shouldRemove(site Site, host, path, name string, settings Settings) bool {
+func shouldRemove(site Site, host, path, name, rawValue string, settings Settings) bool {
 	if name == "" {
 		return false
 	}
@@ -161,6 +161,16 @@ func shouldRemove(site Site, host, path, name string, settings Settings) bool {
 	}
 	if site == X && name == "q" && path == "/search" {
 		return false
+	}
+	if host == "maps.app.goo.gl" && name != "g_st" ||
+		site == TikTok && !strings.HasPrefix(path, "/@") && name != "_r" {
+		return false
+	}
+	if site == Rakuten && name == "scid" {
+		value, _ := url.QueryUnescape(rawValue)
+		if strings.HasPrefix(value, "af_") {
+			return false
+		}
 	}
 
 	for _, rule := range sites[site].rules {
@@ -178,7 +188,7 @@ func shouldRemove(site Site, host, path, name string, settings Settings) bool {
 	return settings.RemovesUnknown(site)
 }
 
-func siteFor(host string) (Site, bool) {
+func siteFor(host, path string) (Site, bool) {
 	switch host {
 	case "x.com", "www.x.com", "mobile.x.com", "twitter.com", "www.twitter.com", "mobile.twitter.com", "t.co":
 		return X, true
@@ -186,7 +196,52 @@ func siteFor(host string) (Site, bool) {
 		return Instagram, true
 	case "youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be":
 		return YouTube, true
-	default:
-		return 0, false
+	case "vm.tiktok.com", "vt.tiktok.com":
+		return TikTok, true
+	case "maps.app.goo.gl":
+		return GoogleMaps, true
 	}
+
+	switch strings.TrimPrefix(host, "www.") {
+	case "amazon.co.jp", "amazon.com", "amazon.co.uk", "amazon.de", "amazon.fr",
+		"amazon.it", "amazon.es", "amazon.ca", "amazon.com.au", "amazon.in",
+		"amazon.com.mx", "amazon.com.br", "amazon.nl", "amazon.se", "amazon.pl",
+		"amazon.sg", "amazon.ae", "amazon.sa", "amazon.com.tr", "amazon.com.be",
+		"amazon.ie", "amazon.eg", "amazon.co.za":
+		return Amazon, isAmazonShoppingPage(path)
+	case "rakuten.co.jp", "item.rakuten.co.jp", "search.rakuten.co.jp",
+		"product.rakuten.co.jp", "ranking.rakuten.co.jp":
+		return Rakuten, true
+	case "tiktok.com", "m.tiktok.com":
+		return TikTok, strings.HasPrefix(path, "/@") || strings.HasPrefix(path, "/t/")
+	case "google.com", "google.co.jp", "google.co.uk", "google.de", "google.fr",
+		"google.com.au", "google.ca", "google.co.in":
+		return GoogleMaps, path == "/maps" || strings.HasPrefix(path, "/maps/")
+	case "maps.google.com", "maps.google.co.jp", "maps.google.co.uk", "maps.google.de",
+		"maps.google.fr", "maps.google.com.au", "maps.google.ca", "maps.google.co.in":
+		return GoogleMaps, path == "" || path == "/" || path == "/maps" || strings.HasPrefix(path, "/maps/")
+	case "facebook.com", "m.facebook.com", "mbasic.facebook.com",
+		"web.facebook.com", "touch.facebook.com":
+		return Facebook, isFacebookContentPage(path)
+	}
+	return 0, false
+}
+
+func isAmazonShoppingPage(path string) bool {
+	return path == "" || path == "/" || path == "/s" || path == "/s/" ||
+		strings.Contains(path, "/dp/") || strings.HasPrefix(path, "/gp/product/") ||
+		strings.HasPrefix(path, "/gp/aw/d/") || strings.HasPrefix(path, "/product-reviews/")
+}
+
+func isFacebookContentPage(path string) bool {
+	switch strings.TrimSuffix(path, "/") {
+	case "", "/watch", "/reel", "/photo", "/photo.php", "/photos", "/video.php",
+		"/story.php", "/permalink.php", "/profile.php":
+		return true
+	}
+	return strings.HasPrefix(path, "/watch/") || strings.HasPrefix(path, "/reel/") ||
+		strings.HasPrefix(path, "/stories/") || strings.HasPrefix(path, "/share/") ||
+		strings.HasPrefix(path, "/groups/") || strings.HasPrefix(path, "/marketplace/item/") ||
+		strings.Contains(path, "/posts/") || strings.Contains(path, "/videos/") ||
+		strings.Contains(path, "/photos/") || strings.Contains(path, "/permalink/")
 }

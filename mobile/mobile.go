@@ -30,6 +30,8 @@ func SiteCount() int32 { return int32(core.SiteCount()) }
 
 func SiteLabel(site int32) string { return core.Site(site).Label() }
 
+func AllowsRemovingUnknown(site int32) bool { return core.Site(site).AllowsRemovingUnknown() }
+
 func RuleCount(site int32) int32 { return int32(len(core.Site(site).Rules())) }
 
 func RuleLabel(site, rule int32) string { return core.Site(site).Rules()[rule].Label }

@@ -20,6 +20,12 @@ func TestClean(t *testing.T) {
 			custom = custom.WithRemoved(Instagram, rule, false)
 		}
 	}
+	amazonWithoutAffiliate := defaults
+	for _, rule := range Amazon.Rules() {
+		if !rule.RemoveByDefault {
+			amazonWithoutAffiliate = amazonWithoutAffiliate.WithRemoved(Amazon, rule, true)
+		}
+	}
 	cases := []struct {
 		settings    Settings
 		input, want string
@@ -48,6 +54,32 @@ func TestClean(t *testing.T) {
 		{custom, "https://youtube.com/embed/videoseries?list=PL1&other=1", "https://youtube.com/embed/videoseries?list=PL1"},
 		{custom, "https://youtube.com/results?search_query=abc&other=1", "https://youtube.com/results?search_query=abc"},
 		{custom, "https://instagram.com/p/abc/?igsh=x&other=1", "https://instagram.com/p/abc/?igsh=x&other=1"},
+		{defaults, "https://www.amazon.co.jp/widget/dp/B012345678/ref=abc?ref_=x&tag=example-22&linkCode=osi&th=1&psc=1",
+			"https://www.amazon.co.jp/widget/dp/B012345678/ref=abc?tag=example-22&linkCode=osi&th=1&psc=1"},
+		{amazonWithoutAffiliate, "https://amazon.com/s?k=clip&rh=n%3A123&tag=example-20&linkCode=osi",
+			"https://amazon.com/s?k=clip&rh=n%3A123"},
+		{defaults, "https://item.rakuten.co.jp/shop/item/?scid=su_123&iasid=foo&variantId=blue#reviews",
+			"https://item.rakuten.co.jp/shop/item/?variantId=blue#reviews"},
+		{defaults, "https://search.rakuten.co.jp/search/mall/clip/?s=2&p=3&utm_source=test",
+			"https://search.rakuten.co.jp/search/mall/clip/?s=2&p=3"},
+		{defaults, "https://item.rakuten.co.jp/shop/item/?scid=af_item_txt&s-id=test",
+			"https://item.rakuten.co.jp/shop/item/?scid=af_item_txt"},
+		{defaults, "https://www.tiktok.com/@account/video/123?is_from_webapp=1&sender_device=pc&share_app_id=1233&share_link_id=abc",
+			"https://www.tiktok.com/@account/video/123"},
+		{defaults, "https://www.tiktok.com/@account/photo/123?ttclid=a&lang=ja",
+			"https://www.tiktok.com/@account/photo/123?lang=ja"},
+		{defaults, "https://vt.tiktok.com/abc/?_t=keep&_r=1", "https://vt.tiktok.com/abc/?_t=keep"},
+		{defaults, "https://www.tiktok.com/t/abc/?_r=1&token=keep", "https://www.tiktok.com/t/abc/?token=keep"},
+		{defaults.WithRemovedUnknown(GoogleMaps, true), "https://www.google.co.jp/maps/dir/?api=1&origin=Tokyo&destination=Kyoto&travelmode=transit&entry=ttu&g_ep=abc&g_st=xyz",
+			"https://www.google.co.jp/maps/dir/?api=1&origin=Tokyo&destination=Kyoto&travelmode=transit"},
+		{defaults, "https://maps.google.com/?q=A+B&cid=123&gclid=ad", "https://maps.google.com/?q=A+B&cid=123"},
+		{defaults, "https://maps.app.goo.gl/abc?g_st=ic&token=keep", "https://maps.app.goo.gl/abc?token=keep"},
+		{defaults.WithRemovedUnknown(Facebook, true), "https://m.facebook.com/story.php?story_fbid=123&id=456&mibextid=abc&rdid=xyz",
+			"https://m.facebook.com/story.php?story_fbid=123&id=456"},
+		{defaults, "https://www.facebook.com/watch/?v=123&fbclid=abc", "https://www.facebook.com/watch/?v=123"},
+		{defaults, "https://www.facebook.com/share/r/abc/?mibextid=xyz", "https://www.facebook.com/share/r/abc/"},
+		{embedded, "商品: https://www.amazon.co.jp/dp/B012345678?utm_source=a 地図: https://www.google.com/maps?cid=123&entry=ttu",
+			"商品: https://www.amazon.co.jp/dp/B012345678 地図: https://www.google.com/maps?cid=123"},
 	}
 
 	for _, tc := range cases {
@@ -75,6 +107,15 @@ func TestUnsupportedURLs(t *testing.T) {
 		"https://[youtu.be]/abc?si=123",
 		"https://youtu.be/abc?si=short text",
 		"mailto:person@example.com",
+		"https://www.amazon.co.jp/ap/signin?ref_=keep",
+		"https://amzn.asia/d/example?tag=example-22",
+		"https://hb.afl.rakuten.co.jp/hgc/link/?pc=https%3A%2F%2Fitem.rakuten.co.jp&scid=keep",
+		"https://www.tiktok.com/login?utm_source=tiktok",
+		"https://www.google.com/search?q=clip&utm_source=keep",
+		"https://www.google.com/mapsXYZ?entry=keep",
+		"https://www.facebook.com/l.php?u=https%3A%2F%2Fexample.org&fbclid=keep",
+		"https://www.facebook.com/dialog/share?href=https%3A%2F%2Fexample.org&mibextid=keep",
+		"https://www.facebook.com.example.org/watch?v=123&mibextid=keep",
 	} {
 		if got := Clean(input, Settings{}); got != (Result{Text: input}) {
 			t.Errorf("Clean(%q) = %#v, want unsupported", input, got)
@@ -87,7 +128,7 @@ func TestUnsupportedURLs(t *testing.T) {
 }
 
 func TestSettingsCompatibility(t *testing.T) {
-	// A settings file saved before X's "a" rule was added.
+	// A settings file saved before X's "a" rule and the five new services.
 	legacy := []byte(`{
 	  "version": 1,
 	  "embeddedUrls": true,
@@ -104,6 +145,9 @@ func TestSettingsCompatibility(t *testing.T) {
 	input := "投稿 https://x.com/u/status/1?a=share&s=20"
 	if got := Clean(input, settings).Text; got != "投稿 https://x.com/u/status/1?s=20" {
 		t.Errorf("legacy settings cleaned to %q", got)
+	}
+	if got := Clean("https://www.google.com/maps?cid=123&entry=ttu", settings).Text; got != "https://www.google.com/maps?cid=123" {
+		t.Errorf("legacy settings did not get new service defaults: %q", got)
 	}
 
 	encoded := EncodeSettings(settings)
@@ -124,5 +168,25 @@ func TestSettingsCompatibility(t *testing.T) {
 		if _, err := DecodeSettings([]byte(input)); err == nil {
 			t.Error("invalid settings accepted")
 		}
+	}
+}
+
+func TestNewServiceSettings(t *testing.T) {
+	var settings Settings
+	for _, rule := range Facebook.Rules() {
+		if rule.ID == "mibextid" {
+			settings = settings.WithRemoved(Facebook, rule, false)
+			break
+		}
+	}
+	encoded := EncodeSettings(settings)
+	imported, err := DecodeSettings(encoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := "https://www.facebook.com/watch?v=123&mibextid=keep&fbclid=remove"
+	want := "https://www.facebook.com/watch?v=123&mibextid=keep"
+	if got := Clean(input, imported); got != (Result{Text: want, Supported: true, Changed: true}) {
+		t.Errorf("imported settings cleaned to %#v", got)
 	}
 }

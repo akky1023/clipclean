@@ -6,6 +6,11 @@ const (
 	X Site = iota
 	Instagram
 	YouTube
+	Amazon
+	Rakuten
+	TikTok
+	GoogleMaps
+	Facebook
 	siteCount
 )
 
@@ -24,6 +29,8 @@ type siteDefinition struct {
 var (
 	utm    = Rule{"utm_*", "アクセス解析（utm_*）", true}
 	fbclid = Rule{"fbclid", "広告クリックID（fbclid）", true}
+	gclid  = Rule{"gclid", "Google 広告クリックID（gclid）", true}
+	ttclid = Rule{"ttclid", "TikTok 広告クリックID（ttclid）", true}
 	sites  = [siteCount]siteDefinition{
 		{"x", "X", []Rule{
 			utm, fbclid,
@@ -49,9 +56,49 @@ var (
 			{"list", "動画のプレイリスト指定（list）", false},
 			{"index", "プレイリスト内の位置（index）", false},
 		}},
+		{"amazon", "Amazon", []Rule{
+			utm, fbclid, gclid, ttclid,
+			{"ref", "参照元（ref）", true},
+			{"ref_", "参照元（ref_）", true},
+			{"tag", "アソシエイトID（tag）", false},
+			{"linkCode", "アソシエイトリンク種別（linkCode）", false},
+			{"ascsubtag", "アソシエイト計測ID（ascsubtag）", false},
+		}},
+		{"rakuten", "楽天市場", []Rule{
+			utm, fbclid, gclid, ttclid,
+			{"scid", "参照元（scid）", true},
+			{"iasid", "参照元（iasid）", true},
+			{"s-id", "参照元（s-id）", true},
+		}},
+		{"tiktok", "TikTok", []Rule{
+			utm, fbclid, gclid, ttclid,
+			{"is_from_webapp", "共有元（is_from_webapp）", true},
+			{"sender_device", "共有元の端末（sender_device）", true},
+			{"share_app_id", "共有元アプリ（share_app_id）", true},
+			{"share_link_id", "共有リンクID（share_link_id）", true},
+			{"web_id", "Web共有情報（web_id）", true},
+			{"_r", "共有情報（_r）", true},
+		}},
+		{"google_maps", "Google マップ", []Rule{
+			utm, fbclid, gclid, ttclid,
+			{"entry", "流入元（entry）", true},
+			{"g_ep", "共有元情報（g_ep）", true},
+			{"g_st", "共有元情報（g_st）", true},
+		}},
+		{"facebook", "Facebook", []Rule{
+			utm, fbclid, gclid, ttclid,
+			{"mibextid", "共有情報（mibextid）", true},
+			{"rdid", "共有情報（rdid）", true},
+			{"extid", "共有情報（extid）", true},
+		}},
 	}
 )
 
 func SiteCount() int         { return len(sites) }
 func (s Site) Label() string { return sites[s].label }
 func (s Site) Rules() []Rule { return append([]Rule(nil), sites[s].rules...) }
+
+// AllowsRemovingUnknown retains the existing option for the original services.
+func (s Site) AllowsRemovingUnknown() bool {
+	return s == X || s == Instagram || s == YouTube
+}

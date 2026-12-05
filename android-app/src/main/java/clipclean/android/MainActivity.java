@@ -8,10 +8,14 @@ import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.view.View;
 import android.view.ViewGroup;
+import android.widget.AdapterView;
+import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.Spinner;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -34,17 +38,21 @@ public final class MainActivity extends Activity {
     private LocalSettings store;
     private Settings settings;
     private ScrollView scroll;
+    private int selectedSite;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         store = new LocalSettings(this);
         settings = store.load();
+        selectedSite = state == null ? 0 : Math.max(0, Math.min(
+                state.getInt("selectedSite"), Mobile.siteCount() - 1));
         render(state == null ? 0 : state.getInt("scrollPosition"));
     }
 
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
         state.putInt("scrollPosition", scroll.getScrollY());
+        state.putInt("selectedSite", selectedSite);
     }
 
     @SuppressWarnings("deprecation")
@@ -89,26 +97,55 @@ public final class MainActivity extends Activity {
         TextView ruleHeading = heading("削除するパラメータ", 20);
         ruleHeading.setPadding(0, dp(16), 0, 0);
         content.addView(ruleHeading);
-        for (int i = 0; i < Mobile.siteCount(); i++) {
-            int site = i;
-            TextView label = heading(Mobile.siteLabel(site), 17);
-            label.setPadding(0, dp(12), 0, 0);
-            content.addView(label);
-            for (int j = 0; j < Mobile.ruleCount(site); j++) {
-                int rule = j;
-                addSwitch(content, Mobile.ruleLabel(site, rule), settings.removes(site, rule),
-                        (current, checked) -> current.withRemoved(site, rule, checked));
+        String[] siteLabels = new String[Mobile.siteCount()];
+        for (int i = 0; i < siteLabels.length; i++) siteLabels[i] = Mobile.siteLabel(i);
+        Spinner sites = new Spinner(this);
+        sites.setId(View.generateViewId());
+        TextView serviceLabel = new TextView(this);
+        serviceLabel.setText("サービス");
+        serviceLabel.setLabelFor(sites.getId());
+        content.addView(serviceLabel);
+        ArrayAdapter<String> siteAdapter = new ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_item, siteLabels);
+        siteAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        sites.setAdapter(siteAdapter);
+        sites.setSelection(selectedSite, false);
+        content.addView(sites, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout rules = new LinearLayout(this);
+        rules.setOrientation(LinearLayout.VERTICAL);
+        content.addView(rules);
+        renderRules(rules, selectedSite);
+        sites.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                if (position == selectedSite) return;
+                selectedSite = position;
+                renderRules(rules, position);
             }
-            addSwitch(content, "リストにないパラメータも削除する", settings.removesUnknown(site),
-                    (current, checked) -> current.withRemovedUnknown(site, checked));
-            if (site == Mobile.YouTubeSite) {
-                TextView retained = new TextView(this);
-                retained.setText(R.string.always_keep_youtube_ids);
-                content.addView(retained);
-            }
-        }
+
+            @Override public void onNothingSelected(AdapterView<?> parent) {}
+        });
         ScrollView current = scroll;
         current.post(() -> current.scrollTo(0, scrollPosition));
+    }
+
+    private void renderRules(LinearLayout content, int site) {
+        content.removeAllViews();
+        for (int j = 0; j < Mobile.ruleCount(site); j++) {
+            int rule = j;
+            addSwitch(content, Mobile.ruleLabel(site, rule), settings.removes(site, rule),
+                    (current, checked) -> current.withRemoved(site, rule, checked));
+        }
+        if (Mobile.allowsRemovingUnknown(site)) {
+            addSwitch(content, "リストにないパラメータも削除する", settings.removesUnknown(site),
+                    (current, checked) -> current.withRemovedUnknown(site, checked));
+        }
+        if (site == Mobile.YouTubeSite) {
+            TextView retained = new TextView(this);
+            retained.setText(R.string.always_keep_youtube_ids);
+            content.addView(retained);
+        }
     }
 
     private interface Toggle {

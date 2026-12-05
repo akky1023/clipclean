@@ -355,8 +355,8 @@ func windowProc(window uintptr, msg uint32, wparam, lparam uintptr) uintptr {
 		case wmStartupDone:
 			app.finishStartup()
 			return 0
-		case wmAppearanceDone:
-			app.finishAppearanceSelection(int(wparam))
+		case wmDropdownDone:
+			app.finishDropdown(int(wparam))
 			return 0
 		}
 	}

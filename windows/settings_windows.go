@@ -33,19 +33,19 @@ const (
 	cbSetCurSel       = 0x014e
 	cbSetDroppedWidth = 0x0160
 
-	idEmbedded       = 200
-	idStartup        = 201
-	idExport         = 202
-	idImport         = 203
-	idUnknown        = 204
-	idFont           = 205
-	idFontSize       = 206
-	idPreferences    = 207
-	idBackToRules    = 208
-	firstSite        = 210
-	firstRule        = 220
-	wmStartupDone    = 0x8002
-	wmAppearanceDone = 0x8003
+	idEmbedded     = 200
+	idStartup      = 201
+	idExport       = 202
+	idImport       = 203
+	idUnknown      = 204
+	idFont         = 205
+	idFontSize     = 206
+	idPreferences  = 207
+	idBackToRules  = 208
+	idSiteSelector = 209
+	firstRule      = 220
+	wmStartupDone  = 0x8002
+	wmDropdownDone = 0x8003
 )
 
 type rect struct{ left, top, right, bottom int32 }
@@ -56,7 +56,7 @@ type settingsControl struct {
 	heading             bool
 }
 
-type appearanceDropdown struct {
+type dropdownState struct {
 	open, accepted bool
 }
 
@@ -72,10 +72,10 @@ type settingsUI struct {
 	font, boldFont                uintptr
 	fontChoices                   []string
 	fontBox, sizeBox              uintptr
-	dropdowns                     [2]appearanceDropdown
+	dropdowns                     [3]dropdownState
 	controls                      []settingsControl
 	site                          core.Site
-	siteButtons                   []uintptr
+	siteBox                       uintptr
 	ruleButtons                   []uintptr
 	unknown, note                 uintptr
 	embedded, login               uintptr
@@ -125,8 +125,6 @@ func (app *application) control(class, label string, style uintptr, id int, x, y
 
 const (
 	checkbox  = 0x10003  // WS_TABSTOP | BS_AUTOCHECKBOX
-	group     = 0x20000  // WS_GROUP
-	radio     = 0x11009  // WS_TABSTOP | BS_PUSHLIKE | BS_AUTORADIOBUTTON
 	combo     = 0x210203 // WS_VSCROLL | WS_TABSTOP | CBS_HASSTRINGS | CBS_DROPDOWNLIST
 	push      = 0x10000  // WS_TABSTOP | BS_PUSHBUTTON
 	multiline = 0x2000   // BS_MULTILINE
@@ -147,23 +145,17 @@ func (app *application) buildRulesPage() {
 	ui := &app.ui
 	app.control("STATIC", "削除するパラメータ", 0, 0, rulesLeft, 24, 288, 24, true)
 	ui.preferencesButton = app.control("BUTTON", "設定", push, idPreferences, 334, 16, 88, 32, false)
+	app.control("STATIC", "サービス", 0, 0, rulesLeft, 64, 78, 24, false)
+	ui.siteBox = app.control("COMBOBOX", "", combo, idSiteSelector, 104, 60, rulesWidth-84, 180, false)
 	maxRules := 0
 	for i := 0; i < core.SiteCount(); i++ {
 		site := core.Site(i)
-		style := uintptr(radio)
-		if i == 0 {
-			style |= group
-		}
-		ui.siteButtons = append(ui.siteButtons, app.control("BUTTON", site.Label(), style,
-			firstSite+i, rulesLeft+int32(i)*136, 60, 130, 30, false))
+		addChoice(ui.siteBox, site.Label())
 		maxRules = max(maxRules, len(site.Rules()))
 	}
+	sendMessage.Call(ui.siteBox, cbSetCurSel, uintptr(ui.site), 0)
 	for i := 0; i < maxRules; i++ {
-		style := uintptr(checkbox)
-		if i == 0 {
-			style |= group
-		}
-		ui.ruleButtons = append(ui.ruleButtons, app.control("BUTTON", "", style,
+		ui.ruleButtons = append(ui.ruleButtons, app.control("BUTTON", "", checkbox,
 			firstRule+i, rulesLeft, rulesTop+int32(i)*ruleHeight, rulesWidth, ruleHeight, false))
 	}
 	ui.unknown = app.control("BUTTON", "リストにないパラメータも削除する", checkbox, idUnknown,
@@ -210,7 +202,7 @@ func (app *application) showPreferences(preferences bool) {
 	}
 	for _, control := range ui.controls[start:end] {
 		// Site-specific visibility is managed by showSite.
-		if control.handle != ui.note && !slices.Contains(ui.ruleButtons, control.handle) {
+		if control.handle != ui.note && control.handle != ui.unknown && !slices.Contains(ui.ruleButtons, control.handle) {
 			showWindow.Call(control.handle, 5)
 		}
 	}
@@ -301,7 +293,7 @@ func (app *application) layoutSettings() {
 		moveWindow.Call(control.handle, ui.scale(control.x), ui.vertical(control.y),
 			ui.scale(control.width), ui.vertical(control.height), 1)
 	}
-	app.positionSiteNote(len(ui.site.Rules()))
+	app.positionSiteFooter(len(ui.site.Rules()))
 }
 
 func (app *application) refreshSettings() {
@@ -313,9 +305,7 @@ func (app *application) refreshSettings() {
 func (app *application) showSite(site core.Site) {
 	ui := &app.ui
 	ui.site = site
-	for i, button := range ui.siteButtons {
-		check(button, i == int(site))
-	}
+	sendMessage.Call(ui.siteBox, cbSetCurSel, uintptr(site), 0)
 	setText := user32.NewProc("SetWindowTextW")
 	rules := site.Rules()
 	for i, button := range ui.ruleButtons {
@@ -329,8 +319,14 @@ func (app *application) showSite(site core.Site) {
 			showWindow.Call(button, 5)
 		}
 	}
+	allowsUnknown := site.AllowsRemovingUnknown()
 	check(ui.unknown, app.settings.RemovesUnknown(site))
-	app.positionSiteNote(len(rules))
+	unknownVisibility := uintptr(0)
+	if allowsUnknown && !ui.preferences {
+		unknownVisibility = 5
+	}
+	showWindow.Call(ui.unknown, unknownVisibility)
+	app.positionSiteFooter(len(rules))
 	var noteVisibility uintptr
 	if site == core.YouTube && !ui.preferences {
 		noteVisibility = 5 // SW_SHOW
@@ -338,7 +334,7 @@ func (app *application) showSite(site core.Site) {
 	showWindow.Call(ui.note, noteVisibility)
 }
 
-func (app *application) positionSiteNote(ruleCount int) {
+func (app *application) positionSiteFooter(ruleCount int) {
 	ui := &app.ui
 	y := rulesTop + int32(ruleCount)*ruleHeight
 	moveWindow := user32.NewProc("MoveWindow")
@@ -358,8 +354,8 @@ func boolArg(value bool) uintptr {
 }
 
 func (app *application) settingsCommand(id, notification int, control uintptr) {
-	if (id == idFont || id == idFontSize) && control != 0 {
-		app.appearanceCommand(id, notification)
+	if isDropdownID(id) && control != 0 {
+		app.dropdownCommand(id, notification)
 		return
 	}
 	if notification != 0 || control == 0 {
@@ -382,9 +378,6 @@ func (app *application) settingsCommand(id, notification int, control uintptr) {
 	case id == idImport || id == idExport:
 		app.transferSettings(id == idExport)
 		return
-	case id >= firstSite && id < firstSite+core.SiteCount():
-		app.showSite(core.Site(id - firstSite))
-		return
 	case id == idUnknown:
 		next = next.WithRemovedUnknown(site, enabled)
 	case id >= firstRule && id < firstRule+len(site.Rules()):
@@ -398,18 +391,18 @@ func (app *application) settingsCommand(id, notification int, control uintptr) {
 	}
 }
 
-func (app *application) appearanceCommand(id, notification int) {
-	dropdown := &app.ui.dropdowns[id-idFont]
+func (app *application) dropdownCommand(id, notification int) {
+	dropdown := &app.ui.dropdowns[dropdownIndex(id)]
 	switch notification {
 	case 1: // CBN_SELCHANGE
 		if !dropdown.open {
-			app.saveAppearanceSelection(id)
+			app.finishDropdownSelection(id)
 		}
 	case 7: // CBN_DROPDOWN
-		*dropdown = appearanceDropdown{open: true}
+		*dropdown = dropdownState{open: true}
 	case 8: // CBN_CLOSEUP
 		// Wait until the combo box has finished sending selection notifications.
-		postMessage.Call(app.window, wmAppearanceDone, uintptr(id), 0)
+		postMessage.Call(app.window, wmDropdownDone, uintptr(id), 0)
 	case 9: // CBN_SELENDOK
 		dropdown.accepted = true
 	case 10: // CBN_SELENDCANCEL
@@ -417,17 +410,43 @@ func (app *application) appearanceCommand(id, notification int) {
 	}
 }
 
-func (app *application) finishAppearanceSelection(id int) {
-	if id != idFont && id != idFontSize {
+func (app *application) finishDropdown(id int) {
+	if !isDropdownID(id) {
 		return
 	}
-	dropdown := &app.ui.dropdowns[id-idFont]
+	dropdown := &app.ui.dropdowns[dropdownIndex(id)]
 	dropdown.open = false
 	if dropdown.accepted {
-		app.saveAppearanceSelection(id)
+		app.finishDropdownSelection(id)
 	} else {
-		app.restoreAppearanceChoice(id)
+		app.restoreDropdownChoice(id)
 	}
+}
+
+func isDropdownID(id int) bool {
+	return id == idFont || id == idFontSize || id == idSiteSelector
+}
+
+func dropdownIndex(id int) int {
+	switch id {
+	case idFont:
+		return 0
+	case idFontSize:
+		return 1
+	default:
+		return 2
+	}
+}
+
+func (app *application) finishDropdownSelection(id int) {
+	if id == idSiteSelector {
+		index, _, _ := sendMessage.Call(app.ui.siteBox, cbGetCurSel, 0, 0)
+		if index < uintptr(core.SiteCount()) {
+			app.showSite(core.Site(index))
+		}
+		return
+	}
+	app.saveAppearanceSelection(id)
 }
 
 func (app *application) saveAppearanceSelection(id int) {
@@ -469,6 +488,14 @@ func (app *application) restoreAppearanceChoice(id int) {
 	} else {
 		sendMessage.Call(ui.sizeBox, cbSetCurSel, uintptr(slices.Index(appearanceSizes[:], ui.appearance.Size)), 0)
 	}
+}
+
+func (app *application) restoreDropdownChoice(id int) {
+	if id == idSiteSelector {
+		sendMessage.Call(app.ui.siteBox, cbSetCurSel, uintptr(app.ui.site), 0)
+		return
+	}
+	app.restoreAppearanceChoice(id)
 }
 
 func (ui *settingsUI) fontIndex() int {
