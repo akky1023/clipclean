@@ -5,7 +5,6 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
-	"net.neomenia/clipclean/core"
 )
 
 const (
@@ -15,7 +14,8 @@ const (
 	chipMinWidth    = 52
 	chipScrollWidth = 18
 	chipAreaWidth   = rulesWidth - chipScrollWidth - chipGap
-	chipMaxRows     = (settingsHeight - 54 - pageMargin) / chipRowHeight
+	chipTop         = 134
+	chipMaxRows     = 6
 
 	wmVScroll    = 0x0115
 	wmMouseWheel = 0x020a
@@ -48,8 +48,7 @@ type chipPanel struct {
 	labels       [chipMaxRows]uintptr
 	scroll, tips uintptr
 	rows         []chipRow
-	offset, page int
-	top          int32
+	offset       int
 }
 
 type chipScrollInfo struct {
@@ -72,13 +71,13 @@ func (app *application) buildChipPanel() {
 	panel := &app.ui.chips
 	const columns = (chipAreaWidth + chipGap) / (chipMinWidth + chipGap)
 	for i := 0; i < chipMaxRows*columns; i++ {
-		window := app.control("BUTTON", "", 0x1000b, firstChip+i, rulesLeft, 54, chipMinWidth, chipHeight, false) // WS_TABSTOP | BS_OWNERDRAW
+		window := app.control("BUTTON", "", 0x1000b, firstChip+i, rulesLeft, chipTop, chipMinWidth, chipHeight, false) // WS_TABSTOP | BS_OWNERDRAW
 		panel.buttons = append(panel.buttons, chipButton{window: window})
 	}
 	for i := range panel.labels {
-		panel.labels[i] = app.control("STATIC", "", staticNoPrefix, 0, rulesLeft, 54, chipAreaWidth, chipHeight, true)
+		panel.labels[i] = app.control("STATIC", "", staticNoPrefix, 0, rulesLeft, chipTop, chipAreaWidth, chipHeight, true)
 	}
-	panel.scroll = app.control("SCROLLBAR", "", 0x10001, idChipScroll, rulesLeft+rulesWidth-chipScrollWidth, 54,
+	panel.scroll = app.control("SCROLLBAR", "", 0x10001, idChipScroll, rulesLeft+rulesWidth-chipScrollWidth, chipTop,
 		chipScrollWidth, chipRowHeight, false) // WS_TABSTOP | SBS_VERT
 	panel.tips, _, _ = createWindow.Call(0x8, uintptr(unsafe.Pointer(wide("tooltips_class32"))), 0,
 		0x80000003, 0, 0, 0, 0, app.window, 0, app.instance, 0) // WS_EX_TOPMOST | WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX
@@ -91,26 +90,28 @@ func (panel *chipPanel) owns(window uintptr) bool {
 }
 
 func (ui *settingsUI) showsChips() bool {
-	return !ui.preferences && !ui.showingRegexHelp && !ui.editingCustom
+	return !ui.preferences && !ui.showingRegexHelp && !ui.editingService &&
+		(ui.site != noDefaultSite || ui.customIndex >= 0)
 }
 
 func (app *application) settingsChips() []parameterChip {
 	ui := &app.ui
-	var chips []parameterChip
-	unknown := parameterChip{index: -1, name: "他のパラメータ", detail: "リストにないパラメータ"}
-	if ui.customIndex >= 0 {
-		service := app.settings.CustomService(ui.customIndex)
-		for i, name := range service.ParameterEntries() {
-			chips = append(chips, parameterChip{i, name, name, service.ParameterRemoved(i)})
-		}
-		unknown.removed = service.RemoveUnknown
-	} else {
-		for i, rule := range ui.site.Rules() {
-			chips = append(chips, parameterChip{i, rule.ID, rule.Label, app.settings.Removes(ui.site, rule)})
-		}
-		unknown.removed = app.settings.RemovesUnknown(ui.site)
+	service, selected := app.selectedService()
+	if !selected {
+		return nil
 	}
-	return append(chips, unknown)
+	entries := service.ParameterEntries()
+	chips := make([]parameterChip, 0, len(entries)+1)
+	for i, name := range entries {
+		detail := name
+		if ui.site != noDefaultSite {
+			if explanation := app.settings.DefaultServiceParameterDetail(ui.site, i); explanation != "" {
+				detail = explanation
+			}
+		}
+		chips = append(chips, parameterChip{i, name, detail, service.ParameterRemoved(i)})
+	}
+	return append(chips, parameterChip{-1, "他のパラメータ", "リストにないパラメータ", service.RemoveUnknown})
 }
 
 func (app *application) refreshChipPanel() {
@@ -120,14 +121,7 @@ func (app *application) refreshChipPanel() {
 		panel.hide(app.window)
 		return
 	}
-	panel.top = 54
-	panel.page = chipMaxRows
-	if ui.customIndex >= 0 {
-		panel.top = 140
-		panel.page = (344 - 140) / chipRowHeight
-	} else if ui.site == core.YouTube {
-		panel.page = (356 - 54) / chipRowHeight
-	}
+
 	dc, _, _ := user32.NewProc("GetDC").Call(app.window)
 	defer user32.NewProc("ReleaseDC").Call(app.window, dc)
 	font := ui.font
@@ -202,18 +196,18 @@ func (panel *chipPanel) hide(owner uintptr) {
 func (app *application) renderChipPanel() {
 	ui := &app.ui
 	panel := &ui.chips
-	panel.offset = min(max(0, panel.offset), max(0, len(panel.rows)-panel.page))
+	panel.offset = min(max(0, panel.offset), max(0, len(panel.rows)-chipMaxRows))
 	nextButton := 0
 	move := user32.NewProc("MoveWindow")
 	setText := user32.NewProc("SetWindowTextW")
 	for i, label := range panel.labels {
 		rowIndex := i + panel.offset
-		if i >= panel.page || rowIndex >= len(panel.rows) {
+		if i >= chipMaxRows || rowIndex >= len(panel.rows) {
 			showWindow.Call(label, 0)
 			continue
 		}
 		row := panel.rows[rowIndex]
-		y := ui.vertical(panel.top + int32(i)*chipRowHeight)
+		y := ui.vertical(chipTop + int32(i)*chipRowHeight)
 		showWindow.Call(label, 0)
 		if row.label != "" {
 			setText.Call(label, uintptr(unsafe.Pointer(wide(row.label))))
@@ -244,12 +238,12 @@ func (app *application) renderChipPanel() {
 		showWindow.Call(panel.buttons[i].window, 0)
 	}
 
-	info := chipScrollInfo{mask: 7, max: int32(len(panel.rows) - 1), page: uint32(panel.page), position: int32(panel.offset)}
+	info := chipScrollInfo{mask: 7, max: int32(len(panel.rows) - 1), page: uint32(chipMaxRows), position: int32(panel.offset)}
 	info.size = uint32(unsafe.Sizeof(info))
 	user32.NewProc("SetScrollInfo").Call(panel.scroll, 2, uintptr(unsafe.Pointer(&info)), 1) // SB_CTL
-	move.Call(panel.scroll, ui.scale(rulesLeft+rulesWidth-chipScrollWidth), ui.vertical(panel.top),
-		ui.scale(chipScrollWidth), ui.vertical(int32(panel.page)*chipRowHeight), 1)
-	showWindow.Call(panel.scroll, 5*boolArg(len(panel.rows) > panel.page))
+	move.Call(panel.scroll, ui.scale(rulesLeft+rulesWidth-chipScrollWidth), ui.vertical(chipTop),
+		ui.scale(chipScrollWidth), ui.vertical(int32(chipMaxRows)*chipRowHeight), 1)
+	showWindow.Call(panel.scroll, 5*boolArg(len(panel.rows) > chipMaxRows))
 }
 
 func (app *application) toggleChip(buttonIndex int) {
@@ -267,9 +261,9 @@ func (app *application) toggleChip(buttonIndex int) {
 	case ui.customIndex >= 0:
 		next, err = next.WithCustomServiceParameterRemoved(ui.customIndex, chip.index, !chip.removed)
 	case chip.index < 0:
-		next = next.WithRemovedUnknown(ui.site, !chip.removed)
+		next, err = next.WithDefaultServiceRemovedUnknown(ui.site, !chip.removed)
 	default:
-		next = next.WithRemoved(ui.site, ui.site.Rules()[chip.index], !chip.removed)
+		next, err = next.WithDefaultServiceParameterRemoved(ui.site, chip.index, !chip.removed)
 	}
 	if err == nil {
 		err = app.saveSettings(next)
@@ -282,8 +276,8 @@ func (app *application) toggleChip(buttonIndex int) {
 	row := slices.IndexFunc(panel.rows, func(row chipRow) bool {
 		return slices.ContainsFunc(row.chips, func(item positionedChip) bool { return item.index == chip.index })
 	})
-	if row < panel.offset || row >= panel.offset+panel.page {
-		panel.offset = max(row-panel.page+1, min(panel.offset, row))
+	if row < panel.offset || row >= panel.offset+chipMaxRows {
+		panel.offset = max(row-chipMaxRows+1, min(panel.offset, row))
 		app.renderChipPanel()
 	}
 	for _, button := range panel.buttons {
@@ -296,7 +290,7 @@ func (app *application) toggleChip(buttonIndex int) {
 
 func (app *application) scrollChips(command int) {
 	panel := &app.ui.chips
-	if !app.ui.showsChips() || len(panel.rows) <= panel.page {
+	if !app.ui.showsChips() || len(panel.rows) <= chipMaxRows {
 		return
 	}
 	switch command {
@@ -305,9 +299,9 @@ func (app *application) scrollChips(command int) {
 	case 1: // SB_LINEDOWN
 		panel.offset++
 	case 2: // SB_PAGEUP
-		panel.offset -= panel.page
+		panel.offset -= chipMaxRows
 	case 3: // SB_PAGEDOWN
-		panel.offset += panel.page
+		panel.offset += chipMaxRows
 	case 4, 5: // SB_THUMBPOSITION, SB_THUMBTRACK
 		info := chipScrollInfo{mask: 0x10} // SIF_TRACKPOS
 		info.size = uint32(unsafe.Sizeof(info))
@@ -316,7 +310,7 @@ func (app *application) scrollChips(command int) {
 	case 6: // SB_TOP
 		panel.offset = 0
 	case 7: // SB_BOTTOM
-		panel.offset = len(panel.rows) - panel.page
+		panel.offset = len(panel.rows) - chipMaxRows
 	default:
 		return
 	}
@@ -326,13 +320,13 @@ func (app *application) scrollChips(command int) {
 func (app *application) wheelChips(wparam, lparam uintptr) bool {
 	ui := &app.ui
 	panel := &ui.chips
-	if !ui.showsChips() || len(panel.rows) <= panel.page {
+	if !ui.showsChips() || len(panel.rows) <= chipMaxRows {
 		return false
 	}
 	position := point{int32(int16(lparam)), int32(int16(lparam >> 16))}
 	user32.NewProc("ScreenToClient").Call(app.window, uintptr(unsafe.Pointer(&position)))
 	if position.x < int32(ui.scale(rulesLeft)) || position.x >= int32(ui.scale(rulesLeft+rulesWidth)) ||
-		position.y < int32(ui.vertical(panel.top)) || position.y >= int32(ui.vertical(panel.top+int32(panel.page)*chipRowHeight)) {
+		position.y < int32(ui.vertical(chipTop)) || position.y >= int32(ui.vertical(chipTop+int32(chipMaxRows)*chipRowHeight)) {
 		return false
 	}
 	panel.offset -= int(int16(wparam>>16)) / 120

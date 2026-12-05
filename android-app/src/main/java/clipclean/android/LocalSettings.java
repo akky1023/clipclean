@@ -3,6 +3,8 @@ package clipclean.android;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import java.nio.charset.StandardCharsets;
+
 import clipclean.bridge.mobile.Mobile;
 import clipclean.bridge.mobile.Settings;
 
@@ -25,6 +27,8 @@ final class LocalSettings {
     }
 
     boolean save(Settings settings) {
-        return preferences.edit().putString(KEY, settings.encode()).commit();
+        String json = settings.encode();
+        if (json.getBytes(StandardCharsets.UTF_8).length > Mobile.MaxSettingsBytes) return false;
+        return preferences.edit().putString(KEY, json).commit();
     }
 }

@@ -101,7 +101,7 @@ func cleanURL(input string, settings Settings) (string, bool) {
 		return "", false
 	}
 	host := strings.ToLower(uri.Hostname())
-	site, ok := siteFor(host, uri.Path)
+	site, ok := settings.defaultSiteFor(host, uri.Path)
 	var custom CustomService
 	if site == siteCount {
 		custom, ok = settings.customServiceFor(host)
@@ -136,6 +136,8 @@ func cleanURL(input string, settings Settings) (string, bool) {
 		var remove bool
 		if site == siteCount {
 			remove = custom.shouldRemoveParameter(name)
+		} else if settings.defaultService[site] != nil {
+			remove = settings.shouldRemoveDefault(site, host, uri.Path, name, value)
 		} else {
 			remove = shouldRemove(site, host, uri.Path, name, value, settings)
 		}

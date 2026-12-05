@@ -37,6 +37,7 @@ const (
 	idStartup       = 201
 	idExport        = 202
 	idImport        = 203
+	idResetDefaults = 204
 	idFont          = 205
 	idFontSize      = 206
 	idPreferences   = 207
@@ -71,38 +72,40 @@ type dropdownState struct {
 }
 
 type settingsUI struct {
-	dpi                           int32
-	ready                         bool
-	dark                          bool
-	preferences                   bool
-	preferencesStart              int
-	regexHelpStart                int
-	showingRegexHelp              bool
-	preferencesButton, backButton uintptr
-	regexHelpButton               uintptr
-	regexHelpBack                 uintptr
-	appearanceFile                string
-	appearance                    appearanceSettings
-	font, boldFont                uintptr
-	fontChoices                   []string
-	fontBox, sizeBox              uintptr
-	dropdowns                     [2]dropdownState
-	controls                      []settingsControl
-	site                          core.Site
-	customIndex                   int
-	editingCustom                 bool
-	editingIndex                  int
-	siteList                      uintptr
-	siteEntries                   []siteListEntry
-	addService                    uintptr
-	customView, customEditor      []uintptr
-	customName, customHost        uintptr
-	customKeys                    uintptr
-	customTitle, customHostText   uintptr
-	chips                         chipPanel
-	note                          uintptr
-	embedded, login               uintptr
-	startupResult                 chan error
+	dpi                            int32
+	ready                          bool
+	dark                           bool
+	preferences                    bool
+	preferencesStart               int
+	regexHelpStart                 int
+	showingRegexHelp               bool
+	preferencesButton, backButton  uintptr
+	regexHelpButton                uintptr
+	regexHelpBack                  uintptr
+	appearanceFile                 string
+	appearance                     appearanceSettings
+	font, boldFont                 uintptr
+	fontChoices                    []string
+	fontBox, sizeBox               uintptr
+	dropdowns                      [2]dropdownState
+	controls                       []settingsControl
+	site                           core.Site
+	customIndex                    int
+	editingService                 bool
+	editingDefault                 bool
+	editingIndex                   int
+	siteList                       uintptr
+	siteEntries                    []siteListEntry
+	addService                     uintptr
+	serviceView, serviceEditor     []uintptr
+	serviceName, serviceHosts      uintptr
+	serviceParameters              uintptr
+	noServices                     uintptr
+	serviceTitle, serviceHostsText uintptr
+	chips                          chipPanel
+	note                           uintptr
+	embedded, login                uintptr
+	startupResult                  chan error
 }
 
 func (ui *settingsUI) scale(px int32) uintptr { return uintptr((px*ui.dpi + 48) / 96) }
@@ -181,8 +184,8 @@ func (app *application) buildRulesPage() {
 	ui.preferencesButton = app.control("BUTTON", "設定", push, idPreferences, mainWidth-pageMargin-88, 16, 88, 32, false)
 	app.buildSiteList()
 	ui.note = app.control("STATIC", "動画IDとプレイリスト自体のIDは常に保持", 0, 0,
-		rulesLeft, 356, rulesWidth, 26, false)
-	app.buildCustomServiceControls()
+		rulesLeft, 341, rulesWidth, 23, false)
+	app.buildServiceControls()
 	app.buildChipPanel()
 }
 
@@ -192,21 +195,22 @@ func (app *application) buildPreferencesPage() {
 	app.control("STATIC", "設定", 0, 0, left, 24, 288, 24, true)
 	ui.backButton = app.control("BUTTON", "戻る", push, idBackToRules, preferencesWidth-pageMargin-88, 16, 88, 32, false)
 
-	app.control("STATIC", "動作", 0, 0, left, 66, width, 24, true)
+	app.control("STATIC", "動作", 0, 0, left, 62, width, 24, true)
 	ui.embedded = app.control("BUTTON", "文章や複数行に含まれるURLも整理する", checkbox|multiline,
-		idEmbedded, left, 94, width, 40, false)
+		idEmbedded, left, 88, width, 34, false)
 	ui.login = app.control("BUTTON", "Windows ログイン時に自動起動", checkbox|multiline,
-		idStartup, left, 137, width, 32, false)
+		idStartup, left, 122, width, 32, false)
 
-	app.control("STATIC", "表示", 0, 0, left, 192, width, 24, true)
-	app.control("STATIC", "フォント", 0, 0, left, 227, 118, 24, false)
-	ui.fontBox = app.control("COMBOBOX", "", combo, idFont, 144, 223, 278, 180, false)
-	app.control("STATIC", "文字サイズ", 0, 0, left, 264, 118, 24, false)
-	ui.sizeBox = app.control("COMBOBOX", "", combo, idFontSize, 144, 260, 110, 180, false)
+	app.control("STATIC", "表示", 0, 0, left, 168, width, 24, true)
+	app.control("STATIC", "フォント", 0, 0, left, 199, 118, 24, false)
+	ui.fontBox = app.control("COMBOBOX", "", combo, idFont, 144, 195, 278, 180, false)
+	app.control("STATIC", "文字サイズ", 0, 0, left, 232, 118, 24, false)
+	ui.sizeBox = app.control("COMBOBOX", "", combo, idFontSize, 144, 228, 110, 180, false)
 
-	app.control("STATIC", "設定ファイル", 0, 0, left, 314, width, 24, true)
-	app.control("BUTTON", "インポート", push, idImport, left, 349, 128, 32, false)
-	app.control("BUTTON", "エクスポート", push, idExport, left+140, 349, 128, 32, false)
+	app.control("STATIC", "設定ファイル", 0, 0, left, 272, width, 24, true)
+	app.control("BUTTON", "インポート", push, idImport, left, 299, 128, 32, false)
+	app.control("BUTTON", "エクスポート", push, idExport, left+140, 299, 128, 32, false)
+	app.control("BUTTON", "デフォルトのサービスを初期化", push, idResetDefaults, left, 349, 310, 34, false)
 }
 
 func (app *application) showPreferences(preferences bool) {
@@ -234,10 +238,10 @@ func (app *application) showPreferences(preferences bool) {
 		app.resizeSettingsWindow()
 	}
 	for _, control := range ui.controls[start:end] {
-		// Site-specific visibility is managed by showSite.
-		if control.handle != ui.note && !ui.chips.owns(control.handle) &&
-			!slices.Contains(ui.customView, control.handle) &&
-			!slices.Contains(ui.customEditor, control.handle) {
+		// Site-specific visibility is managed by refreshSettings.
+		if control.handle != ui.note && control.handle != ui.noServices && !ui.chips.owns(control.handle) &&
+			!slices.Contains(ui.serviceView, control.handle) &&
+			!slices.Contains(ui.serviceEditor, control.handle) {
 			showWindow.Call(control.handle, 5)
 		}
 	}
@@ -251,8 +255,8 @@ func (app *application) focusPageNavigation() {
 		target = app.ui.backButton
 	} else if app.ui.showingRegexHelp {
 		target = app.ui.regexHelpBack
-	} else if app.ui.editingCustom {
-		target = app.ui.customName
+	} else if app.ui.editingService {
+		target = app.ui.serviceName
 	}
 	user32.NewProc("SetFocus").Call(target)
 }
@@ -343,30 +347,27 @@ func (app *application) layoutSettings() {
 }
 
 func (app *application) refreshSettings() {
-	check(app.ui.embedded, app.settings.EmbeddedURLs)
+	ui := &app.ui
+	check(ui.embedded, app.settings.EmbeddedURLs)
 	app.refreshStartupCheckbox()
-	if app.ui.showingRegexHelp {
+	if ui.showingRegexHelp {
 		return
 	}
-	if app.ui.customIndex >= 0 && app.ui.customIndex < app.settings.CustomServiceCount() {
-		app.showCustomService(app.ui.customIndex)
-	} else {
-		app.showSite(app.ui.site)
+	if _, ok := app.selectedService(); !ok {
+		ui.selectListRow(0)
+		app.selectSiteFromList()
+		return
 	}
+	app.showSelectedService()
 }
 
-func (app *application) showSite(site core.Site) {
+func (app *application) showSite(entry siteListEntry) {
 	ui := &app.ui
-	resetScroll := ui.site != site || ui.customIndex >= 0
-	ui.site = site
-	ui.customIndex = -1
-	ui.selectSiteListRow(site)
-	app.showCustomServiceControls(false)
-	showWindow.Call(ui.note, 5*boolArg(site == core.YouTube && ui.showsChips()))
-	if resetScroll {
+	if ui.site != entry.site || ui.customIndex != entry.customIndex {
 		ui.chips.offset = 0
 	}
-	app.refreshChipPanel()
+	ui.site, ui.customIndex = entry.site, entry.customIndex
+	app.showSelectedService()
 }
 
 func check(button uintptr, checked bool) {
@@ -394,7 +395,7 @@ func (app *application) settingsCommand(id, notification int, control uintptr) {
 	if notification != 0 || control == 0 {
 		return
 	}
-	if app.customServiceCommand(id) {
+	if app.serviceCommand(id) {
 		return
 	}
 	if id >= firstChip && id < firstChip+len(app.ui.chips.buttons) {
@@ -416,6 +417,9 @@ func (app *application) settingsCommand(id, notification int, control uintptr) {
 		return
 	case id == idImport || id == idExport:
 		app.transferSettings(id == idExport)
+		return
+	case id == idResetDefaults:
+		app.resetDefaultServices()
 		return
 	default:
 		return
@@ -535,7 +539,11 @@ func readSettings(path string) (core.Settings, error) {
 }
 
 func writeSettings(path string, settings core.Settings) error {
-	return writeSettingsData(path, core.EncodeSettings(settings))
+	data := core.EncodeSettings(settings)
+	if len(data) > core.MaxSettingsBytes {
+		return errors.New("設定ファイルが大きすぎます")
+	}
+	return writeSettingsData(path, data)
 }
 
 func writeSettingsData(path string, data []byte) error {
@@ -643,7 +651,7 @@ func (app *application) transferSettings(export bool) {
 						break
 					}
 				}
-				app.ui.editingCustom = false
+				app.ui.editingService = false
 				user32.NewProc("EnableWindow").Call(app.ui.siteList, 1)
 				app.refreshSiteList()
 				app.refreshSettings()

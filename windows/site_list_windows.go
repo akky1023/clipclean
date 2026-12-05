@@ -17,6 +17,7 @@ const (
 	lbGetCurSel        = 0x0188
 	lbSetItemHeight    = 0x01a0
 	lbnSelectionChange = 1
+	noDefaultSite      = core.Site(-1)
 )
 
 type siteListEntry struct {
@@ -59,11 +60,14 @@ func (app *application) refreshSiteList() {
 	ui.siteEntries = ui.siteEntries[:0]
 	for i := 0; i < core.SiteCount(); i++ {
 		site := core.Site(i)
-		ui.siteEntries = append(ui.siteEntries, siteListEntry{label: site.Label(), site: site, customIndex: -1})
+		if app.settings.HasDefaultService(site) {
+			service := app.settings.DefaultService(site)
+			ui.siteEntries = append(ui.siteEntries, siteListEntry{label: service.Name, site: site, customIndex: -1})
+		}
 	}
 	for i := 0; i < app.settings.CustomServiceCount(); i++ {
 		service := app.settings.CustomService(i)
-		ui.siteEntries = append(ui.siteEntries, siteListEntry{label: service.Name, customIndex: i})
+		ui.siteEntries = append(ui.siteEntries, siteListEntry{label: service.Name, site: noDefaultSite, customIndex: i})
 	}
 	slices.SortStableFunc(ui.siteEntries, func(a, b siteListEntry) int {
 		return cmp.Compare(strings.ToLower(a.label), strings.ToLower(b.label))
@@ -72,23 +76,8 @@ func (app *application) refreshSiteList() {
 	for _, entry := range ui.siteEntries {
 		sendMessage.Call(ui.siteList, lbAddString, 0, uintptr(unsafe.Pointer(wide(entry.label))))
 	}
-	if ui.customIndex >= 0 && ui.customIndex < app.settings.CustomServiceCount() {
-		ui.selectCustomListRow(ui.customIndex)
-	} else {
-		ui.selectSiteListRow(ui.site)
-	}
-}
-
-func (ui *settingsUI) selectSiteListRow(site core.Site) {
 	row := slices.IndexFunc(ui.siteEntries, func(entry siteListEntry) bool {
-		return entry.customIndex < 0 && entry.site == site
-	})
-	ui.selectListRow(row)
-}
-
-func (ui *settingsUI) selectCustomListRow(index int) {
-	row := slices.IndexFunc(ui.siteEntries, func(entry siteListEntry) bool {
-		return entry.customIndex == index
+		return entry.site == ui.site && entry.customIndex == ui.customIndex
 	})
 	ui.selectListRow(row)
 }
@@ -107,12 +96,9 @@ func (app *application) selectSiteFromList() {
 	ui := &app.ui
 	row, _, _ := sendMessage.Call(ui.siteList, lbGetCurSel, 0, 0)
 	if row < uintptr(len(ui.siteEntries)) {
-		entry := ui.siteEntries[row]
-		if entry.customIndex >= 0 {
-			app.showCustomService(entry.customIndex)
-		} else {
-			app.showSite(entry.site)
-		}
+		app.showSite(ui.siteEntries[row])
+	} else {
+		app.showSite(siteListEntry{site: noDefaultSite, customIndex: -1})
 	}
 }
 

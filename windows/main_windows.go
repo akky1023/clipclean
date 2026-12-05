@@ -313,8 +313,8 @@ func windowProc(window uintptr, msg uint32, wparam, lparam uintptr) uintptr {
 				app.showRegexHelp(false)
 				return 0
 			}
-			if wparam == 2 && lparam == 0 && app.ui.editingCustom { // IDCANCEL from Escape.
-				app.finishCustomServiceEdit()
+			if wparam == 2 && lparam == 0 && app.ui.editingService { // IDCANCEL from Escape.
+				app.finishServiceEdit()
 				return 0
 			}
 			if wparam == 2 && lparam == 0 && app.ui.preferences { // IDCANCEL from Escape.

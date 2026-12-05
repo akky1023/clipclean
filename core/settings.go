@@ -12,10 +12,12 @@ const MaxSettingsBytes = 64 * 1024
 
 // Settings holds URL cleaning preferences. Its zero value uses the defaults.
 type Settings struct {
-	EmbeddedURLs  bool
-	removeUnknown [siteCount]bool
-	remove        [siteCount]map[string]bool
-	custom        []CustomService
+	EmbeddedURLs   bool
+	removeUnknown  [siteCount]bool
+	remove         [siteCount]map[string]bool
+	custom         []CustomService
+	defaultService [siteCount]*CustomService
+	defaultDeleted [siteCount]bool
 }
 
 func (s Settings) Removes(site Site, rule Rule) bool {
@@ -54,6 +56,8 @@ type settingsFile struct {
 type siteOptions struct {
 	RemoveUnknown bool            `json:"removeUnknown"`
 	Remove        map[string]bool `json:"remove"`
+	Service       *CustomService  `json:"service,omitempty"`
+	Deleted       bool            `json:"deleted,omitempty"`
 }
 
 func EncodeSettings(s Settings) []byte {
@@ -63,7 +67,12 @@ func EncodeSettings(s Settings) []byte {
 		for _, rule := range site.rules {
 			rules[rule.ID] = s.Removes(Site(index), rule)
 		}
-		file.Sites[site.id] = siteOptions{s.RemovesUnknown(Site(index)), rules}
+		file.Sites[site.id] = siteOptions{
+			RemoveUnknown: s.RemovesUnknown(Site(index)),
+			Remove:        rules,
+			Service:       s.defaultService[index],
+			Deleted:       s.defaultDeleted[index],
+		}
 	}
 	data, _ := json.MarshalIndent(file, "", "  ") // Only maps, strings, booleans and integers.
 	return append(data, '\n')
@@ -144,6 +153,23 @@ func DecodeSettings(data []byte) (Settings, error) {
 				s.remove[i][rule.ID] = value
 			}
 		}
+		if _, present := entry["deleted"]; present {
+			s.defaultDeleted[i], err = readBool(entry, "deleted")
+			if err != nil {
+				return Settings{}, err
+			}
+		}
+		if raw, present := entry["service"]; present {
+			var service CustomService
+			if err := json.Unmarshal(raw, &service); err != nil {
+				return Settings{}, invalidField("service")
+			}
+			service, err = validateService(service, Site(i))
+			if err != nil {
+				return Settings{}, err
+			}
+			s.defaultService[i] = &service
+		}
 	}
 	if raw, present := root["customServices"]; present {
 		var services []CustomService
@@ -164,6 +190,9 @@ func DecodeSettings(data []byte) (Settings, error) {
 		if err := s.checkSettingsSize(); err != nil {
 			return Settings{}, err
 		}
+	}
+	if err := s.validateDefaultState(); err != nil {
+		return Settings{}, err
 	}
 	return s, nil
 }

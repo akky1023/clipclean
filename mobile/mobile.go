@@ -68,6 +68,66 @@ func (s *Settings) WithRemovedUnknown(site int32, enabled bool) *Settings {
 	return &Settings{s.value.WithRemovedUnknown(core.Site(site), enabled)}
 }
 
+func (s *Settings) HasDefaultService(site int32) bool {
+	return s.value.HasDefaultService(core.Site(site))
+}
+
+func (s *Settings) DefaultServiceName(site int32) string {
+	return s.value.DefaultService(core.Site(site)).Name
+}
+
+func (s *Settings) DefaultServiceHosts(site int32) string {
+	return strings.Join(s.value.DefaultService(core.Site(site)).HostList(), "\n")
+}
+
+func (s *Settings) DefaultServiceParameterEntries(site int32) string {
+	return strings.Join(s.value.DefaultService(core.Site(site)).ParameterEntries(), "\n")
+}
+
+func (s *Settings) DefaultServiceParameterRemoved(site, parameterIndex int32) bool {
+	return s.value.DefaultService(core.Site(site)).ParameterRemoved(int(parameterIndex))
+}
+
+func (s *Settings) DefaultServiceParameterDetail(site, parameterIndex int32) string {
+	return s.value.DefaultServiceParameterDetail(core.Site(site), int(parameterIndex))
+}
+
+func (s *Settings) DefaultServiceRemovesUnknown(site int32) bool {
+	return s.value.DefaultService(core.Site(site)).RemoveUnknown
+}
+
+func (s *Settings) WithDefaultService(site int32, name, hosts, parameters string) (*Settings, error) {
+	next, err := s.value.WithDefaultService(core.Site(site), name, hosts, parameters)
+	if err != nil {
+		return nil, err
+	}
+	return &Settings{next}, nil
+}
+
+func (s *Settings) WithoutDefaultService(site int32) *Settings {
+	return &Settings{s.value.WithoutDefaultService(core.Site(site))}
+}
+
+func (s *Settings) WithDefaultServiceParameterRemoved(site, parameterIndex int32, enabled bool) (*Settings, error) {
+	next, err := s.value.WithDefaultServiceParameterRemoved(core.Site(site), int(parameterIndex), enabled)
+	if err != nil {
+		return nil, err
+	}
+	return &Settings{next}, nil
+}
+
+func (s *Settings) WithDefaultServiceRemovedUnknown(site int32, enabled bool) (*Settings, error) {
+	next, err := s.value.WithDefaultServiceRemovedUnknown(core.Site(site), enabled)
+	if err != nil {
+		return nil, err
+	}
+	return &Settings{next}, nil
+}
+
+func (s *Settings) ResetDefaultServices() *Settings {
+	return &Settings{s.value.ResetDefaultServices()}
+}
+
 func (s *Settings) CustomServiceCount() int32 { return int32(s.value.CustomServiceCount()) }
 
 func (s *Settings) CustomServiceName(index int32) string {

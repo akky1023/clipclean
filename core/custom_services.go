@@ -103,6 +103,14 @@ func (s Settings) WithCustomService(index int, name, hosts, parameters string) (
 			}
 		}
 	}
+	for i, overlay := range s.defaultService {
+		if overlay == nil || s.defaultDeleted[i] {
+			continue
+		}
+		for _, host := range overlay.HostList() {
+			registered[customHostKey(host)] = true
+		}
+	}
 	if err := service.registerHosts(registered); err != nil {
 		return s, err
 	}
@@ -194,6 +202,10 @@ func parameterSeparator(r rune) bool {
 }
 
 func validateCustomService(service CustomService) (CustomService, error) {
+	return validateService(service, siteCount)
+}
+
+func validateService(service CustomService, allowedSite Site) (CustomService, error) {
 	service.Name = strings.TrimSpace(service.Name)
 	if service.Name == "" || !utf8.ValidString(service.Name) || strings.ContainsFunc(service.Name, unicode.IsControl) {
 		return CustomService{}, errors.New("サービス名を入力してください")
@@ -201,11 +213,14 @@ func validateCustomService(service CustomService) (CustomService, error) {
 	hosts := make([]string, 0, 1+len(service.AdditionalHosts))
 	seenHosts := make(map[string]bool)
 	for _, input := range service.HostList() {
-		host, err := normalizeCustomHost(input)
+		host, err := normalizeHostForSite(input, allowedSite)
 		if err != nil {
 			return CustomService{}, err
 		}
 		key := customHostKey(host)
+		if allowedSite != siteCount {
+			key = host // Built-in aliases are individually editable.
+		}
 		if !seenHosts[key] {
 			hosts = append(hosts, host)
 			seenHosts[key] = true
@@ -278,6 +293,10 @@ func uniqueEntries(entries []string) []string {
 }
 
 func normalizeCustomHost(input string) (string, error) {
+	return normalizeHostForSite(input, siteCount)
+}
+
+func normalizeHostForSite(input string, allowedSite Site) (string, error) {
 	input = strings.TrimSpace(input)
 	if strings.Contains(input, "://") {
 		parsed, err := url.Parse(input)
@@ -297,7 +316,7 @@ func normalizeCustomHost(input string) (string, error) {
 		}
 	}
 	for _, alias := range []string{key, "www." + key} {
-		if site, _ := siteFor(alias, ""); site != siteCount {
+		if site, _ := siteFor(alias, ""); site != siteCount && site != allowedSite {
 			return "", fmt.Errorf("組み込みサービスのホストは登録できません（%s）", host)
 		}
 	}
