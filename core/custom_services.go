@@ -33,11 +33,6 @@ func (s CustomService) HostList() []string {
 
 func (s CustomService) ParameterEntries() []string {
 	entries := slices.Clone(s.Parameters)
-	for i, entry := range entries {
-		if entry == utm.ID {
-			entries[i] = "/" + utmRegex + "/"
-		}
-	}
 	for _, expression := range s.ParameterRegex {
 		entries = append(entries, "/"+expression+"/")
 	}

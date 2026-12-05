@@ -31,12 +31,11 @@ type siteDefinition struct {
 const utmRegex = `(?is:utm_.*)`
 
 var (
-	utm        = Rule{"utm_*", "アクセス解析（/" + utmRegex + "/）", true}
-	utmPattern = regexp.MustCompile("^" + utmRegex)
-	fbclid     = Rule{"fbclid", "広告クリックID（fbclid）", true}
-	gclid      = Rule{"gclid", "Google 広告クリックID（gclid）", true}
-	ttclid     = Rule{"ttclid", "TikTok 広告クリックID（ttclid）", true}
-	sites      = [siteCount]siteDefinition{
+	utm    = Rule{"utm_*", "アクセス解析（/" + utmRegex + "/）", true}
+	fbclid = Rule{"fbclid", "広告クリックID（fbclid）", true}
+	gclid  = Rule{"gclid", "Google 広告クリックID（gclid）", true}
+	ttclid = Rule{"ttclid", "TikTok 広告クリックID（ttclid）", true}
+	sites  = [siteCount]siteDefinition{
 		{"x", "X", []Rule{
 			utm, fbclid,
 			{"s", "投稿の共有情報（s）", true},
@@ -102,6 +101,23 @@ var (
 func SiteCount() int         { return len(sites) }
 func (s Site) Label() string { return sites[s].label }
 func (s Site) Rules() []Rule { return append([]Rule(nil), sites[s].rules...) }
+
+func (r Rule) expression() string {
+	if r.ID == utm.ID {
+		return utmRegex
+	}
+	return regexp.QuoteMeta(r.ID)
+}
+
+var defaultParameterPatterns = func() [siteCount][]*regexp.Regexp {
+	var patterns [siteCount][]*regexp.Regexp
+	for i, service := range sites {
+		for _, rule := range service.rules {
+			patterns[i] = append(patterns[i], regexp.MustCompile("^(?:"+rule.expression()+")$"))
+		}
+	}
+	return patterns
+}()
 
 // AllowsRemovingUnknown reports whether s is a built-in service.
 func (s Site) AllowsRemovingUnknown() bool {

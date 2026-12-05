@@ -4,12 +4,12 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 )
 
-// These are the editable host lists. Unedited services continue to use siteFor,
-// which also applies its existing path restrictions and exact host matching.
+// The default URL patterns retain the individual aliases recognized by siteFor.
 var defaultHostBases = [siteCount][]string{
 	X:          {"x.com", "www.x.com", "mobile.x.com", "twitter.com", "www.twitter.com", "mobile.twitter.com", "t.co"},
 	Instagram:  {"instagram.com", "www.instagram.com", "m.instagram.com", "instagr.am", "www.instagr.am"},
@@ -22,6 +22,24 @@ var defaultHostBases = [siteCount][]string{
 }
 
 var defaultHosts = buildDefaultHosts()
+
+var defaultURLPatterns = func() [siteCount]CustomService {
+	var defaults [siteCount]CustomService
+	for i, hosts := range defaultHosts {
+		var entries []string
+		for _, host := range hosts {
+			entry := defaultHostPattern(host)
+			entries = append(entries, entry)
+			defaults[i].urlRegex = append(defaults[i].urlRegex, regexp.MustCompile(entry[1:len(entry)-1]))
+		}
+		defaults[i].Host, defaults[i].AdditionalHosts = entries[0], entries[1:]
+	}
+	return defaults
+}()
+
+func defaultHostPattern(host string) string {
+	return `/(?i:^https?://` + regexp.QuoteMeta(host) + `)(?::[0-9]*)?(?:[/?#]|$)/`
+}
 
 func buildDefaultHosts() [siteCount][]string {
 	var hosts [siteCount][]string
@@ -53,17 +71,15 @@ func (s Settings) DefaultService(site Site) CustomService {
 	if overlay := s.defaultService[site]; overlay != nil {
 		return cloneCustomService(*overlay)
 	}
-	hosts := defaultHosts[site]
-	service := CustomService{
-		Name:            sites[site].label,
-		Host:            hosts[0],
-		AdditionalHosts: slices.Clone(hosts[1:]),
-		RemoveUnknown:   s.RemovesUnknown(site),
-	}
+	service := cloneCustomService(defaultURLPatterns[site])
+	service.Name = sites[site].label
+	service.RemoveUnknown = s.RemovesUnknown(site)
+	service.regex = defaultParameterPatterns[site]
 	for _, rule := range sites[site].rules {
-		service.Parameters = append(service.Parameters, rule.ID)
+		expression := rule.expression()
+		service.ParameterRegex = append(service.ParameterRegex, expression)
 		if !s.Removes(site, rule) {
-			service.DisabledParameters = append(service.DisabledParameters, rule.ID)
+			service.DisabledParameterRegex = append(service.DisabledParameterRegex, expression)
 		}
 	}
 	return service
@@ -84,7 +100,7 @@ func (s Settings) DefaultServiceParameterDetail(site Site, parameterIndex int) s
 		return ""
 	}
 	for _, rule := range sites[site].rules {
-		if entries[parameterIndex] == rule.ID || rule.ID == utm.ID && entries[parameterIndex] == "/"+utmRegex+"/" {
+		if entries[parameterIndex] == rule.ID || entries[parameterIndex] == "/"+rule.expression()+"/" {
 			return rule.Label
 		}
 	}
@@ -107,13 +123,16 @@ func (s Settings) WithDefaultService(site Site, name, hosts, parameters string) 
 	previous := s.DefaultService(site)
 	service.RemoveUnknown = previous.RemoveUnknown
 	for _, parameter := range service.Parameters {
-		if slices.Contains(previous.DisabledParameters, parameter) {
+		if slices.Contains(previous.DisabledParameters, parameter) ||
+			slices.Contains(previous.DisabledParameterRegex, regexp.QuoteMeta(parameter)) {
 			service.DisabledParameters = append(service.DisabledParameters, parameter)
 		}
 	}
 	for _, expression := range service.ParameterRegex {
 		if slices.Contains(previous.DisabledParameterRegex, expression) ||
-			expression == utmRegex && slices.Contains(previous.DisabledParameters, utm.ID) {
+			slices.ContainsFunc(previous.DisabledParameters, func(parameter string) bool {
+				return regexp.QuoteMeta(parameter) == expression
+			}) {
 			service.DisabledParameterRegex = append(service.DisabledParameterRegex, expression)
 		}
 	}
@@ -238,10 +257,10 @@ func (s Settings) defaultSiteFor(host, path, input string) (Site, bool) {
 		if s.defaultDeleted[site] {
 			return site, false
 		}
-		if overlay := s.defaultService[site]; overlay != nil && !serviceHasHost(*overlay, host) && !overlay.matchesURL(input) {
-			return site, false
+		if overlay := s.defaultService[site]; overlay != nil {
+			return site, pathOK && (serviceHasHost(*overlay, host) || overlay.matchesURL(input))
 		}
-		return site, pathOK
+		return site, pathOK && defaultURLPatterns[site].matchesURL(input)
 	}
 	for i, overlay := range s.defaultService {
 		if overlay != nil && !s.defaultDeleted[i] && serviceHasHost(*overlay, host) {

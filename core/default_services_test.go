@@ -108,6 +108,100 @@ func TestDefaultServiceEditDeleteAndReset(t *testing.T) {
 	}
 }
 
+func TestFreshDefaultServicePatternsRoundTrip(t *testing.T) {
+	cleanCases := []struct {
+		site        Site
+		input, want string
+	}{
+		{X, "HTTPS://WWW.X.COM:443/u/status/1?UTM_SOURCE=x&a=share&q=keep", "HTTPS://WWW.X.COM:443/u/status/1?q=keep"},
+		{Instagram, "https://instagram.com/p/abc/?utm_source=x&igsh=share&id=keep", "https://instagram.com/p/abc/?id=keep"},
+		{YouTube, "https://youtube.com/watch?v=abc&si=share&t=45", "https://youtube.com/watch?v=abc&t=45"},
+		{Amazon, "https://amazon.co.jp/dp/B012345678?ref_=campaign&tag=affiliate-22&th=1", "https://amazon.co.jp/dp/B012345678?tag=affiliate-22&th=1"},
+		{Rakuten, "https://item.rakuten.co.jp/shop/item/?scid=campaign&variantId=blue", "https://item.rakuten.co.jp/shop/item/?variantId=blue"},
+		{TikTok, "https://www.tiktok.com/@account/video/123?is_from_webapp=1&lang=ja", "https://www.tiktok.com/@account/video/123?lang=ja"},
+		{GoogleMaps, "https://www.google.com/maps/dir/?api=1&origin=Tokyo&entry=ttu", "https://www.google.com/maps/dir/?api=1&origin=Tokyo"},
+		{Facebook, "https://www.facebook.com/watch/?v=123&mibextid=share", "https://www.facebook.com/watch/?v=123"},
+	}
+	unsupportedPaths := []struct {
+		site  Site
+		input string
+	}{
+		{GoogleMaps, "https://www.google.com/search?q=clip&entry=ttu"},
+		{Amazon, "https://www.amazon.co.jp/ap/signin?ref_=campaign"},
+		{TikTok, "https://www.tiktok.com/login?utm_source=share"},
+		{Facebook, "https://www.facebook.com/l.php?fbclid=share"},
+	}
+
+	initial := Settings{}
+	for siteIndex := range SiteCount() {
+		site := Site(siteIndex)
+		fresh := initial.DefaultService(site)
+		wantHosts := make([]string, 0, len(defaultHosts[site]))
+		for _, host := range defaultHosts[site] {
+			wantHosts = append(wantHosts, defaultHostPattern(host))
+		}
+		if got := fresh.HostList(); !slices.Equal(got, wantHosts) {
+			t.Errorf("%s default URL entries = %q, want %q", sites[site].label, got, wantHosts)
+		}
+
+		entries := fresh.ParameterEntries()
+		if len(entries) != len(sites[site].rules) {
+			t.Fatalf("%s has %d displayed parameter entries, want %d", sites[site].label, len(entries), len(sites[site].rules))
+		}
+		for index, entry := range entries {
+			if len(entry) < 3 || entry[0] != '/' || entry[len(entry)-1] != '/' {
+				t.Errorf("%s parameter entry %d is not a delimited regular expression: %q", sites[site].label, index, entry)
+			}
+			if fresh.ParameterRemoved(index) != sites[site].rules[index].RemoveByDefault {
+				t.Errorf("%s parameter entry %d changed its enabled state", sites[site].label, index)
+			}
+		}
+
+		edited, err := initial.WithDefaultService(site, fresh.Name,
+			strings.Join(fresh.HostList(), "\n"), strings.Join(entries, "\n"))
+		if err != nil {
+			t.Fatalf("%s fresh default edit failed: %v", sites[site].label, err)
+		}
+		encoded := EncodeSettings(edited)
+		imported, err := DecodeSettings(encoded)
+		if err != nil || !bytes.Equal(EncodeSettings(imported), encoded) {
+			t.Fatalf("%s fresh default round trip failed: %v", sites[site].label, err)
+		}
+		service := imported.DefaultService(site)
+		if !slices.Equal(service.HostList(), fresh.HostList()) || !slices.Equal(service.ParameterEntries(), entries) {
+			t.Errorf("%s displayed entries changed after round trip", sites[site].label)
+		}
+		for index, rule := range sites[site].rules {
+			if service.ParameterRemoved(index) != rule.RemoveByDefault {
+				t.Errorf("%s parameter %q changed its enabled state after round trip", sites[site].label, rule.ID)
+			}
+			if imported.Removes(site, rule) != rule.RemoveByDefault {
+				t.Errorf("%s settings ID %q changed its default state", sites[site].label, rule.ID)
+			}
+		}
+		for _, test := range cleanCases {
+			if test.site != site {
+				continue
+			}
+			want := Result{Text: test.want, Supported: true, Changed: test.input != test.want}
+			before, after := Clean(test.input, initial), Clean(test.input, imported)
+			if before != want || after != want {
+				t.Errorf("%s Clean(%q) before = %+v, after = %+v, want %+v", sites[site].label, test.input, before, after, want)
+			}
+		}
+		for _, test := range unsupportedPaths {
+			if test.site != site {
+				continue
+			}
+			want := Result{Text: test.input}
+			before, after := Clean(test.input, initial), Clean(test.input, imported)
+			if before != want || after != want {
+				t.Errorf("%s Clean(%q) before = %+v, after = %+v, want %+v", sites[site].label, test.input, before, after, want)
+			}
+		}
+	}
+}
+
 func TestDefaultServiceHostConflictsAndPristineToggles(t *testing.T) {
 	settings := Settings{}
 	var err error
@@ -167,7 +261,7 @@ func TestEditedDefaultHostAliasesStayExact(t *testing.T) {
 			t.Errorf("renamed %s supported=%t, want %t", test.host, got, test.supported)
 		}
 	}
-	listed := slices.DeleteFunc(service.HostList(), func(host string) bool { return host == "www.x.com" })
+	listed := slices.DeleteFunc(service.HostList(), func(host string) bool { return host == defaultHostPattern("www.x.com") })
 	edited, err := renamed.WithDefaultService(X, "Renamed", strings.Join(listed, "\n"), strings.Join(service.ParameterEntries(), "\n"))
 	if err != nil {
 		t.Fatal(err)
