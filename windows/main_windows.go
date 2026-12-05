@@ -19,6 +19,7 @@ const (
 	wmEraseBackground = 0x0014
 	wmSystemColor     = 0x0015
 	wmSettingChange   = 0x001a
+	wmDrawItem        = 0x002b
 	wmCommand         = 0x0111
 	wmTimer           = 0x0113
 	wmContextMenu     = 0x007b
@@ -315,6 +316,11 @@ func windowProc(window uintptr, msg uint32, wparam, lparam uintptr) uintptr {
 			}
 			app.settingsCommand(int(wparam&0xffff), int(wparam>>16), lparam)
 			return 0
+		case wmDrawItem:
+			if wparam == idSiteSelector && lparam != 0 {
+				app.drawSiteListRow(lparam)
+				return 1
+			}
 		case wmSettingChange, wmSystemColor, wmThemeChange:
 			if app.ui.ready {
 				app.refreshTheme()

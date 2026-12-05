@@ -20,13 +20,15 @@ import (
 )
 
 const (
-	settingsStyle  = 0x00ca0000 // Caption, system menu and minimize button.
-	settingsWidth  = 442
-	settingsHeight = 404
-	rulesLeft      = 20
-	rulesWidth     = settingsWidth - 2*rulesLeft
-	rulesTop       = 103
-	ruleHeight     = 23
+	settingsStyle    = 0x00ca0000 // Caption, system menu and minimize button.
+	mainWidth        = 640
+	preferencesWidth = 442
+	settingsHeight   = 404
+	pageMargin       = 20
+	rulesLeft        = 202
+	rulesWidth       = mainWidth - rulesLeft - pageMargin
+	rulesTop         = 61
+	ruleHeight       = 23
 
 	cbAddString       = 0x0143
 	cbGetCurSel       = 0x0147
@@ -72,10 +74,11 @@ type settingsUI struct {
 	font, boldFont                uintptr
 	fontChoices                   []string
 	fontBox, sizeBox              uintptr
-	dropdowns                     [3]dropdownState
+	dropdowns                     [2]dropdownState
 	controls                      []settingsControl
 	site                          core.Site
-	siteBox                       uintptr
+	siteList                      uintptr
+	sitesByName                   []core.Site
 	ruleButtons                   []uintptr
 	unknown, note                 uintptr
 	embedded, login               uintptr
@@ -99,7 +102,11 @@ func (ui *settingsUI) measureDPI() {
 }
 
 func (ui *settingsUI) windowSize() (uintptr, uintptr) {
-	bounds := rect{right: int32(ui.scale(settingsWidth)), bottom: int32(ui.vertical(settingsHeight))}
+	width := int32(mainWidth)
+	if ui.preferences {
+		width = preferencesWidth
+	}
+	bounds := rect{right: int32(ui.scale(width)), bottom: int32(ui.vertical(settingsHeight))}
 	user32.NewProc("AdjustWindowRectEx").Call(uintptr(unsafe.Pointer(&bounds)), settingsStyle, 0, 0)
 	return uintptr(bounds.right - bounds.left), uintptr(bounds.bottom - bounds.top)
 }
@@ -144,16 +151,13 @@ func (app *application) buildSettings() {
 func (app *application) buildRulesPage() {
 	ui := &app.ui
 	app.control("STATIC", "削除するパラメータ", 0, 0, rulesLeft, 24, 288, 24, true)
-	ui.preferencesButton = app.control("BUTTON", "設定", push, idPreferences, 334, 16, 88, 32, false)
-	app.control("STATIC", "サービス", 0, 0, rulesLeft, 64, 78, 24, false)
-	ui.siteBox = app.control("COMBOBOX", "", combo, idSiteSelector, 104, 60, rulesWidth-84, 180, false)
+	ui.preferencesButton = app.control("BUTTON", "設定", push, idPreferences, mainWidth-pageMargin-88, 16, 88, 32, false)
+	app.buildSiteList()
 	maxRules := 0
 	for i := 0; i < core.SiteCount(); i++ {
 		site := core.Site(i)
-		addChoice(ui.siteBox, site.Label())
 		maxRules = max(maxRules, len(site.Rules()))
 	}
-	sendMessage.Call(ui.siteBox, cbSetCurSel, uintptr(ui.site), 0)
 	for i := 0; i < maxRules; i++ {
 		ui.ruleButtons = append(ui.ruleButtons, app.control("BUTTON", "", checkbox,
 			firstRule+i, rulesLeft, rulesTop+int32(i)*ruleHeight, rulesWidth, ruleHeight, false))
@@ -166,28 +170,30 @@ func (app *application) buildRulesPage() {
 
 func (app *application) buildPreferencesPage() {
 	ui := &app.ui
-	app.control("STATIC", "設定", 0, 0, rulesLeft, 24, 288, 24, true)
-	ui.backButton = app.control("BUTTON", "戻る", push, idBackToRules, 334, 16, 88, 32, false)
+	const left, width = pageMargin, preferencesWidth - 2*pageMargin
+	app.control("STATIC", "設定", 0, 0, left, 24, 288, 24, true)
+	ui.backButton = app.control("BUTTON", "戻る", push, idBackToRules, preferencesWidth-pageMargin-88, 16, 88, 32, false)
 
-	app.control("STATIC", "動作", 0, 0, rulesLeft, 66, rulesWidth, 24, true)
+	app.control("STATIC", "動作", 0, 0, left, 66, width, 24, true)
 	ui.embedded = app.control("BUTTON", "文章や複数行に含まれるURLも整理する", checkbox|multiline,
-		idEmbedded, rulesLeft, 94, rulesWidth, 40, false)
+		idEmbedded, left, 94, width, 40, false)
 	ui.login = app.control("BUTTON", "Windows ログイン時に自動起動", checkbox|multiline,
-		idStartup, rulesLeft, 137, rulesWidth, 32, false)
+		idStartup, left, 137, width, 32, false)
 
-	app.control("STATIC", "表示", 0, 0, rulesLeft, 192, rulesWidth, 24, true)
-	app.control("STATIC", "フォント", 0, 0, rulesLeft, 227, 118, 24, false)
+	app.control("STATIC", "表示", 0, 0, left, 192, width, 24, true)
+	app.control("STATIC", "フォント", 0, 0, left, 227, 118, 24, false)
 	ui.fontBox = app.control("COMBOBOX", "", combo, idFont, 144, 223, 278, 180, false)
-	app.control("STATIC", "文字サイズ", 0, 0, rulesLeft, 264, 118, 24, false)
+	app.control("STATIC", "文字サイズ", 0, 0, left, 264, 118, 24, false)
 	ui.sizeBox = app.control("COMBOBOX", "", combo, idFontSize, 144, 260, 110, 180, false)
 
-	app.control("STATIC", "設定ファイル", 0, 0, rulesLeft, 314, rulesWidth, 24, true)
-	app.control("BUTTON", "インポート", push, idImport, rulesLeft, 349, 128, 32, false)
-	app.control("BUTTON", "エクスポート", push, idExport, rulesLeft+140, 349, 128, 32, false)
+	app.control("STATIC", "設定ファイル", 0, 0, left, 314, width, 24, true)
+	app.control("BUTTON", "インポート", push, idImport, left, 349, 128, 32, false)
+	app.control("BUTTON", "エクスポート", push, idExport, left+140, 349, 128, 32, false)
 }
 
 func (app *application) showPreferences(preferences bool) {
 	ui := &app.ui
+	resize := ui.preferences != preferences
 	ui.preferences = preferences
 	title := "ClipClean"
 	start, end := 0, ui.preferencesStart
@@ -199,6 +205,9 @@ func (app *application) showPreferences(preferences bool) {
 		if i < start || i >= end {
 			showWindow.Call(control.handle, 0)
 		}
+	}
+	if resize {
+		app.resizeSettingsWindow()
 	}
 	for _, control := range ui.controls[start:end] {
 		// Site-specific visibility is managed by showSite.
@@ -237,7 +246,7 @@ func (app *application) setDarkMode(dark bool) {
 
 func (app *application) buildAppearanceChoices() {
 	ui := &app.ui
-	sendMessage.Call(ui.fontBox, cbSetDroppedWidth, ui.scale(rulesWidth), 0)
+	sendMessage.Call(ui.fontBox, cbSetDroppedWidth, ui.scale(preferencesWidth-2*pageMargin), 0)
 	ui.fontChoices = append([]string{""}, availableFonts(app.window)...)
 	for _, font := range ui.fontChoices {
 		label := font
@@ -276,6 +285,7 @@ func (app *application) applyAppearance() {
 	}
 	ui.releaseFonts()
 	ui.font, ui.boldFont = font, bold
+	sendMessage.Call(ui.siteList, lbSetItemHeight, 0, ui.vertical(siteRowHeight))
 }
 
 func (ui *settingsUI) releaseFonts() {
@@ -283,11 +293,15 @@ func (ui *settingsUI) releaseFonts() {
 	deleteFont(ui.boldFont)
 }
 
-func (app *application) layoutSettings() {
-	ui := &app.ui
-	width, height := ui.windowSize()
+func (app *application) resizeSettingsWindow() {
+	width, height := app.ui.windowSize()
 	setPosition := user32.NewProc("SetWindowPos")
 	setPosition.Call(app.window, 0, 0, 0, width, height, 0x16) // SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE
+}
+
+func (app *application) layoutSettings() {
+	ui := &app.ui
+	app.resizeSettingsWindow()
 	moveWindow := user32.NewProc("MoveWindow")
 	for _, control := range ui.controls {
 		moveWindow.Call(control.handle, ui.scale(control.x), ui.vertical(control.y),
@@ -305,7 +319,7 @@ func (app *application) refreshSettings() {
 func (app *application) showSite(site core.Site) {
 	ui := &app.ui
 	ui.site = site
-	sendMessage.Call(ui.siteBox, cbSetCurSel, uintptr(site), 0)
+	ui.selectSiteListRow(site)
 	setText := user32.NewProc("SetWindowTextW")
 	rules := site.Rules()
 	for i, button := range ui.ruleButtons {
@@ -354,6 +368,12 @@ func boolArg(value bool) uintptr {
 }
 
 func (app *application) settingsCommand(id, notification int, control uintptr) {
+	if id == idSiteSelector && control == app.ui.siteList && control != 0 {
+		if notification == lbnSelectionChange {
+			app.selectSiteFromList()
+		}
+		return
+	}
 	if isDropdownID(id) && control != 0 {
 		app.dropdownCommand(id, notification)
 		return
@@ -396,7 +416,7 @@ func (app *application) dropdownCommand(id, notification int) {
 	switch notification {
 	case 1: // CBN_SELCHANGE
 		if !dropdown.open {
-			app.finishDropdownSelection(id)
+			app.saveAppearanceSelection(id)
 		}
 	case 7: // CBN_DROPDOWN
 		*dropdown = dropdownState{open: true}
@@ -417,36 +437,18 @@ func (app *application) finishDropdown(id int) {
 	dropdown := &app.ui.dropdowns[dropdownIndex(id)]
 	dropdown.open = false
 	if dropdown.accepted {
-		app.finishDropdownSelection(id)
+		app.saveAppearanceSelection(id)
 	} else {
-		app.restoreDropdownChoice(id)
+		app.restoreAppearanceChoice(id)
 	}
 }
 
 func isDropdownID(id int) bool {
-	return id == idFont || id == idFontSize || id == idSiteSelector
+	return id == idFont || id == idFontSize
 }
 
 func dropdownIndex(id int) int {
-	switch id {
-	case idFont:
-		return 0
-	case idFontSize:
-		return 1
-	default:
-		return 2
-	}
-}
-
-func (app *application) finishDropdownSelection(id int) {
-	if id == idSiteSelector {
-		index, _, _ := sendMessage.Call(app.ui.siteBox, cbGetCurSel, 0, 0)
-		if index < uintptr(core.SiteCount()) {
-			app.showSite(core.Site(index))
-		}
-		return
-	}
-	app.saveAppearanceSelection(id)
+	return id - idFont
 }
 
 func (app *application) saveAppearanceSelection(id int) {
@@ -488,14 +490,6 @@ func (app *application) restoreAppearanceChoice(id int) {
 	} else {
 		sendMessage.Call(ui.sizeBox, cbSetCurSel, uintptr(slices.Index(appearanceSizes[:], ui.appearance.Size)), 0)
 	}
-}
-
-func (app *application) restoreDropdownChoice(id int) {
-	if id == idSiteSelector {
-		sendMessage.Call(app.ui.siteBox, cbSetCurSel, uintptr(app.ui.site), 0)
-		return
-	}
-	app.restoreAppearanceChoice(id)
 }
 
 func (ui *settingsUI) fontIndex() int {
