@@ -1,0 +1,9 @@
+// Regenerate the checked-in Go linker resources from this directory
+// in a Visual Studio Developer Command Prompt with llvm-objcopy on PATH:
+// rc /nologo /fo clipclean.res clipclean.rc
+// cvtres /nologo /machine:X86 /out:../clipclean_windows_386.syso clipclean.res
+// cvtres /nologo /machine:X64 /out:../clipclean_windows_amd64.syso clipclean.res
+// cvtres /nologo /machine:ARM64 /out:../clipclean_windows_arm64.syso clipclean.res
+// Strip absolute MSVC symbols that the Go PE linker does not read:
+// for %F in (..\clipclean_windows_*.syso) do llvm-objcopy --strip-symbol "@comp.id" --strip-symbol "@feat.00" --remove-section ".debug$S" "%F"
+1 24 "clipclean.manifest"

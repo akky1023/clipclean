@@ -8,6 +8,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -18,111 +20,354 @@ import (
 )
 
 const (
-	idEmbedded    = 200
-	idStartup     = 201
-	idExport      = 202
-	idImport      = 203
-	idUnknown     = 204
-	firstSite     = 210
-	firstRule     = 220
-	wmStartupDone = 0x8002
+	settingsStyle    = 0x00ca0000 // Caption, system menu and minimize button.
+	mainWidth        = 640
+	preferencesWidth = 442
+	settingsHeight   = 404
+	pageMargin       = 20
+	rulesLeft        = 202
+	rulesWidth       = mainWidth - rulesLeft - pageMargin
+
+	cbAddString       = 0x0143
+	cbGetCurSel       = 0x0147
+	cbSetCurSel       = 0x014e
+	cbSetDroppedWidth = 0x0160
+
+	idEmbedded      = 200
+	idStartup       = 201
+	idExport        = 202
+	idImport        = 203
+	idResetDefaults = 204
+	idFont          = 205
+	idFontSize      = 206
+	idPreferences   = 207
+	idBackToRules   = 208
+	idSiteSelector  = 209
+	idAddService    = 210
+	idEditService   = 211
+	idDropService   = 212
+	idSaveService   = 213
+	idCancelEdit    = 214
+	idServiceName   = 215
+	idServiceHost   = 216
+	idServiceKeys   = 217
+	idRegexHelp     = 218
+	idRegexHelpBack = 219
+	idChipScroll    = 220
+	firstChip       = 221
+	wmStartupDone   = 0x8002
+	wmDropdownDone  = 0x8003
 )
 
 type rect struct{ left, top, right, bottom int32 }
 
+type settingsControl struct {
+	handle              uintptr
+	x, y, width, height int32
+	heading             bool
+}
+
+type dropdownState struct {
+	open, accepted bool
+}
+
 type settingsUI struct {
-	dpi             int32
-	width, height   int32
-	font            uintptr
-	ready           bool
-	site            core.Site
-	siteButtons     []uintptr
-	siteControls    []uintptr
-	embedded, login uintptr
-	startupResult   chan error
+	dpi                            int32
+	ready                          bool
+	dark                           bool
+	preferences                    bool
+	preferencesStart               int
+	regexHelpStart                 int
+	showingRegexHelp               bool
+	preferencesButton, backButton  uintptr
+	regexHelpButton                uintptr
+	regexHelpBack                  uintptr
+	appearanceFile                 string
+	appearance                     appearanceSettings
+	font, boldFont                 uintptr
+	fontChoices                    []string
+	fontBox, sizeBox               uintptr
+	dropdowns                      [2]dropdownState
+	controls                       []settingsControl
+	site                           core.Site
+	customIndex                    int
+	editingService                 bool
+	editingDefault                 bool
+	editingIndex                   int
+	siteList                       uintptr
+	siteEntries                    []siteListEntry
+	addService                     uintptr
+	serviceView, serviceEditor     []uintptr
+	serviceName, serviceHosts      uintptr
+	serviceParameters              uintptr
+	noServices                     uintptr
+	serviceTitle, serviceHostsText uintptr
+	chips                          chipPanel
+	note                           uintptr
+	embedded, login                uintptr
+	startupResult                  chan error
 }
 
 func (ui *settingsUI) scale(px int32) uintptr { return uintptr((px*ui.dpi + 48) / 96) }
 
-func (ui *settingsUI) measure(style uintptr) {
+func (ui *settingsUI) vertical(px int32) uintptr {
+	return ui.scale(px + px*int32(ui.appearance.Size-defaultAppearanceSize)/20)
+}
+
+func (ui *settingsUI) measureDPI() {
 	dc, _, _ := user32.NewProc("GetDC").Call(0)
-	dpi, _, _ := windows.NewLazySystemDLL("gdi32.dll").NewProc("GetDeviceCaps").Call(dc, 88)
+	dpi, _, _ := gdi32.NewProc("GetDeviceCaps").Call(dc, 88) // LOGPIXELSX
 	user32.NewProc("ReleaseDC").Call(0, dc)
 	ui.dpi = int32(dpi)
 	if ui.dpi <= 0 {
 		ui.dpi = 96
 	}
-	bounds := rect{right: int32(ui.scale(440)), bottom: int32(ui.scale(486))}
-	user32.NewProc("AdjustWindowRectEx").Call(uintptr(unsafe.Pointer(&bounds)), style, 0, 0)
-	ui.width = bounds.right - bounds.left
-	ui.height = bounds.bottom - bounds.top
 }
 
-func (app *application) showSettings() {
+func (ui *settingsUI) windowSize() (uintptr, uintptr) {
+	width := int32(mainWidth)
+	if ui.preferences {
+		width = preferencesWidth
+	}
+	bounds := rect{right: int32(ui.scale(width)), bottom: int32(ui.vertical(settingsHeight))}
+	user32.NewProc("AdjustWindowRectEx").Call(uintptr(unsafe.Pointer(&bounds)), settingsStyle, 0, 0)
+	return uintptr(bounds.right - bounds.left), uintptr(bounds.bottom - bounds.top)
+}
+
+func (app *application) showWindowPage(preferences bool) {
 	if !app.ui.ready {
-		// DEFAULT_GUI_FONT uses the Windows UI font and its fallback fonts.
-		app.ui.font, _, _ = windows.NewLazySystemDLL("gdi32.dll").NewProc("GetStockObject").Call(17)
 		app.buildSettings()
 		app.ui.ready = true
 	}
+	minimized, _, _ := user32.NewProc("IsIconic").Call(app.window)
+	app.showPreferences(preferences)
 	showWindow.Call(app.window, 9) // SW_RESTORE
+	if minimized != 0 {
+		// Restoring reapplies the previous window size.
+		app.resizeSettingsWindow()
+	}
 	setForegroundWindow.Call(app.window)
+	app.focusPageNavigation()
 }
 
-func (app *application) control(class, label string, style uintptr, id int, x, y, width, height int32) uintptr {
-	s := app.ui.scale
+func (app *application) control(class, label string, style uintptr, id int, x, y, width, height int32, heading bool) uintptr {
+	ui := &app.ui
 	child, _, _ := createWindow.Call(0, uintptr(unsafe.Pointer(wide(class))), uintptr(unsafe.Pointer(wide(label))),
-		0x50000000|style, s(x), s(y), s(width), s(height), app.window, uintptr(id), app.instance, 0)
-	sendMessage.Call(child, 0x0030, app.ui.font, 1) // WM_SETFONT
+		0x40000000|style, ui.scale(x), ui.vertical(y), ui.scale(width), ui.vertical(height), app.window, uintptr(id), app.instance, 0) // WS_CHILD
+	ui.controls = append(ui.controls, settingsControl{child, x, y, width, height, heading})
 	return child
 }
 
+const (
+	checkbox  = 0x10003  // WS_TABSTOP | BS_AUTOCHECKBOX
+	combo     = 0x210203 // WS_VSCROLL | WS_TABSTOP | CBS_HASSTRINGS | CBS_DROPDOWNLIST
+	push      = 0x10000  // WS_TABSTOP | BS_PUSHBUTTON
+	multiline = 0x2000   // BS_MULTILINE
+)
+
 func (app *application) buildSettings() {
 	ui := &app.ui
-	const checkbox = 0x10003 // WS_TABSTOP | BS_AUTOCHECKBOX
-	ui.embedded = app.control("BUTTON", "文章や複数行に含まれるURLも整理する", checkbox, idEmbedded, 16, 12, 405, 24)
-	ui.login = app.control("BUTTON", "Windows ログイン時に自動起動", checkbox, idStartup, 16, 38, 405, 24)
-	for i := 0; i < core.SiteCount(); i++ {
-		site := core.Site(i)
-		ui.siteButtons = append(ui.siteButtons, app.control("BUTTON", site.Label(),
-			0x11002, firstSite+i, 16+int32(i)*138, 73, 132, 30)) // BS_PUSHLIKE | WS_TABSTOP | BS_CHECKBOX
-	}
-	app.control("STATIC", "削除するパラメータ", 0, 0, 16, 114, 400, 20)
-	app.control("BUTTON", "エクスポート", 0x10000, idExport, 112, 447, 102, 28)
-	app.control("BUTTON", "インポート", 0x10000, idImport, 226, 447, 102, 28)
+	ui.customIndex = -1
+	app.buildRulesPage()
+	ui.preferencesStart = len(ui.controls)
+	app.buildPreferencesPage()
+	ui.regexHelpStart = len(ui.controls)
+	app.buildRegexHelpPage()
+	app.buildAppearanceChoices()
+	app.applyAppearance()
+	app.refreshTheme()
 	app.refreshSettings()
 }
 
-func (app *application) refreshSettings() {
-	check(app.ui.embedded, app.settings.EmbeddedURLs)
-	app.refreshStartupCheckbox()
-	app.showSite(app.ui.site)
+func (app *application) buildRulesPage() {
+	ui := &app.ui
+	ui.preferencesButton = app.control("BUTTON", "設定", push, idPreferences, mainWidth-pageMargin-88, 16, 88, 32, false)
+	app.buildSiteList()
+	ui.note = app.control("STATIC", "動画IDとプレイリスト自体のIDは常に保持", 0, 0,
+		rulesLeft, 341, rulesWidth, 23, false)
+	app.buildServiceControls()
+	app.buildChipPanel()
 }
 
-func (app *application) showSite(site core.Site) {
+func (app *application) buildPreferencesPage() {
 	ui := &app.ui
-	ui.site = site
-	for i, button := range ui.siteButtons {
-		check(button, i == int(site))
+	const left, width = pageMargin, preferencesWidth - 2*pageMargin
+	app.control("STATIC", "設定", 0, 0, left, 24, 288, 24, true)
+	ui.backButton = app.control("BUTTON", "戻る", push, idBackToRules, preferencesWidth-pageMargin-88, 16, 88, 32, false)
+
+	app.control("STATIC", "動作", 0, 0, left, 62, width, 24, true)
+	ui.embedded = app.control("BUTTON", "文章や複数行に含まれるURLも整理する", checkbox|multiline,
+		idEmbedded, left, 88, width, 34, false)
+	ui.login = app.control("BUTTON", "Windows ログイン時に自動起動", checkbox|multiline,
+		idStartup, left, 122, width, 32, false)
+
+	app.control("STATIC", "表示", 0, 0, left, 168, width, 24, true)
+	app.control("STATIC", "フォント", 0, 0, left, 199, 118, 24, false)
+	ui.fontBox = app.control("COMBOBOX", "", combo, idFont, 144, 195, 278, 180, false)
+	app.control("STATIC", "文字サイズ", 0, 0, left, 232, 118, 24, false)
+	ui.sizeBox = app.control("COMBOBOX", "", combo, idFontSize, 144, 228, 110, 180, false)
+
+	app.control("STATIC", "設定ファイル", 0, 0, left, 272, width, 24, true)
+	app.control("BUTTON", "インポート", push, idImport, left, 299, 128, 32, false)
+	app.control("BUTTON", "エクスポート", push, idExport, left+140, 299, 128, 32, false)
+	app.control("BUTTON", "デフォルトのサービスを初期化", push, idResetDefaults, left, 349, 310, 34, false)
+}
+
+func (app *application) showPreferences(preferences bool) {
+	ui := &app.ui
+	resize := ui.preferences != preferences
+	ui.preferences = preferences
+	if preferences {
+		ui.showingRegexHelp = false
 	}
-	for _, control := range ui.siteControls {
-		destroyWindow.Call(control)
+	title := "ClipClean"
+	start, end := 0, ui.preferencesStart
+	if preferences {
+		title = "ClipClean の設定"
+		start, end = ui.preferencesStart, ui.regexHelpStart
+	} else if ui.showingRegexHelp {
+		title = "正規表現のヘルプ"
+		start, end = ui.regexHelpStart, len(ui.controls)
 	}
-	ui.siteControls = ui.siteControls[:0]
-	var y int32 = 136
-	for i, rule := range site.Rules() {
-		child := app.control("BUTTON", rule.Label, 0x10003, firstRule+i, 24, y, 390, 24)
-		check(child, app.settings.Removes(site, rule))
-		ui.siteControls = append(ui.siteControls, child)
-		y += 24
+	for i, control := range ui.controls {
+		if i < start || i >= end {
+			showWindow.Call(control.handle, 0)
+		}
 	}
-	unknown := app.control("BUTTON", "リストにないパラメータも削除する", 0x10003, idUnknown, 24, y, 390, 24)
-	check(unknown, app.settings.RemovesUnknown(site))
-	ui.siteControls = append(ui.siteControls, unknown)
-	if site == core.YouTube {
-		ui.siteControls = append(ui.siteControls,
-			app.control("STATIC", "動画IDとプレイリスト自体のIDは常に保持", 0, 0, 24, y+28, 390, 24))
+	if resize {
+		app.resizeSettingsWindow()
 	}
+	for _, control := range ui.controls[start:end] {
+		// Site-specific visibility is managed by refreshSettings.
+		if control.handle != ui.note && control.handle != ui.noServices && !ui.chips.owns(control.handle) &&
+			!slices.Contains(ui.serviceView, control.handle) &&
+			!slices.Contains(ui.serviceEditor, control.handle) {
+			showWindow.Call(control.handle, 5)
+		}
+	}
+	user32.NewProc("SetWindowTextW").Call(app.window, uintptr(unsafe.Pointer(wide(title))))
+	app.refreshSettings()
+}
+
+func (app *application) focusPageNavigation() {
+	target := app.ui.preferencesButton
+	if app.ui.preferences {
+		target = app.ui.backButton
+	} else if app.ui.showingRegexHelp {
+		target = app.ui.regexHelpBack
+	} else if app.ui.editingService {
+		target = app.ui.serviceName
+	}
+	user32.NewProc("SetFocus").Call(target)
+}
+
+func (app *application) refreshTheme() {
+	app.setDarkMode(systemDarkMode())
+}
+
+func (app *application) setDarkMode(dark bool) {
+	ui := &app.ui
+	if ui.dark == dark {
+		return
+	}
+	ui.dark = dark
+	controls := make([]uintptr, 0, len(ui.controls))
+	for _, control := range ui.controls {
+		controls = append(controls, control.handle)
+	}
+	applyDarkTheme(app.window, controls, dark)
+}
+
+func (app *application) buildAppearanceChoices() {
+	ui := &app.ui
+	sendMessage.Call(ui.fontBox, cbSetDroppedWidth, ui.scale(preferencesWidth-2*pageMargin), 0)
+	ui.fontChoices = append([]string{""}, availableFonts(app.window)...)
+	for _, font := range ui.fontChoices {
+		label := font
+		if label == "" {
+			label = "Windows 標準"
+		}
+		addChoice(ui.fontBox, label)
+	}
+	for _, size := range appearanceSizes {
+		addChoice(ui.sizeBox, strconv.Itoa(size)+" pt")
+	}
+	index := ui.fontIndex()
+	ui.appearance.Font = ui.fontChoices[index]
+	app.restoreAppearanceChoice(idFont)
+	app.restoreAppearanceChoice(idFontSize)
+}
+
+func addChoice(combo uintptr, label string) {
+	sendMessage.Call(combo, cbAddString, 0, uintptr(unsafe.Pointer(wide(label))))
+}
+
+func (app *application) applyAppearance() {
+	ui := &app.ui
+	font := ui.appearance.createFont(ui.dpi, false)
+	bold := ui.appearance.createFont(ui.dpi, true)
+	stock := stockGUIFont()
+	for _, control := range ui.controls {
+		selected := font
+		if control.heading && bold != 0 {
+			selected = bold
+		}
+		if selected == 0 {
+			selected = stock
+		}
+		sendMessage.Call(control.handle, 0x0030, selected, 1) // WM_SETFONT
+	}
+	ui.releaseFonts()
+	ui.font, ui.boldFont = font, bold
+	sendMessage.Call(ui.siteList, lbSetItemHeight, 0, ui.vertical(siteRowHeight))
+}
+
+func (ui *settingsUI) releaseFonts() {
+	deleteFont(ui.font)
+	deleteFont(ui.boldFont)
+}
+
+func (app *application) resizeSettingsWindow() {
+	if minimized, _, _ := user32.NewProc("IsIconic").Call(app.window); minimized != 0 {
+		return
+	}
+	width, height := app.ui.windowSize()
+	setPosition := user32.NewProc("SetWindowPos")
+	setPosition.Call(app.window, 0, 0, 0, width, height, 0x16) // SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE
+}
+
+func (app *application) layoutSettings() {
+	ui := &app.ui
+	app.resizeSettingsWindow()
+	moveWindow := user32.NewProc("MoveWindow")
+	for _, control := range ui.controls {
+		moveWindow.Call(control.handle, ui.scale(control.x), ui.vertical(control.y),
+			ui.scale(control.width), ui.vertical(control.height), 1)
+	}
+}
+
+func (app *application) refreshSettings() {
+	ui := &app.ui
+	check(ui.embedded, app.settings.EmbeddedURLs)
+	app.refreshStartupCheckbox()
+	if ui.showingRegexHelp {
+		return
+	}
+	if _, ok := app.selectedService(); !ok {
+		ui.selectListRow(0)
+		app.selectSiteFromList()
+		return
+	}
+	app.showSelectedService()
+}
+
+func (app *application) showSite(entry siteListEntry) {
+	ui := &app.ui
+	if ui.site != entry.site || ui.customIndex != entry.customIndex {
+		ui.chips.offset = 0
+	}
+	ui.site, ui.customIndex = entry.site, entry.customIndex
+	app.showSelectedService()
 }
 
 func check(button uintptr, checked bool) {
@@ -137,14 +382,34 @@ func boolArg(value bool) uintptr {
 }
 
 func (app *application) settingsCommand(id, notification int, control uintptr) {
+	if id == idSiteSelector && control == app.ui.siteList && control != 0 {
+		if notification == lbnSelectionChange {
+			app.selectSiteFromList()
+		}
+		return
+	}
+	if isDropdownID(id) && control != 0 {
+		app.dropdownCommand(id, notification)
+		return
+	}
 	if notification != 0 || control == 0 {
+		return
+	}
+	if app.serviceCommand(id) {
+		return
+	}
+	if id >= firstChip && id < firstChip+len(app.ui.chips.buttons) {
+		app.toggleChip(id - firstChip)
 		return
 	}
 	selected, _, _ := sendMessage.Call(control, 0x00f0, 0, 0) // BM_GETCHECK
 	enabled := selected == 1
-	site := app.ui.site
 	next := app.settings
 	switch {
+	case id == idPreferences || id == idBackToRules:
+		app.showPreferences(id == idPreferences)
+		app.focusPageNavigation()
+		return
 	case id == idEmbedded:
 		next.EmbeddedURLs = enabled
 	case id == idStartup:
@@ -153,13 +418,9 @@ func (app *application) settingsCommand(id, notification int, control uintptr) {
 	case id == idImport || id == idExport:
 		app.transferSettings(id == idExport)
 		return
-	case id >= firstSite && id < firstSite+core.SiteCount():
-		app.showSite(core.Site(id - firstSite))
+	case id == idResetDefaults:
+		app.resetDefaultServices()
 		return
-	case id == idUnknown:
-		next = next.WithRemovedUnknown(site, enabled)
-	case id >= firstRule && id < firstRule+len(site.Rules()):
-		next = next.WithRemoved(site, site.Rules()[id-firstRule], enabled)
 	default:
 		return
 	}
@@ -167,6 +428,93 @@ func (app *application) settingsCommand(id, notification int, control uintptr) {
 		check(control, !enabled)
 		errorBox(app.window, "設定を保存できませんでした。", err)
 	}
+}
+
+func (app *application) dropdownCommand(id, notification int) {
+	dropdown := &app.ui.dropdowns[dropdownIndex(id)]
+	switch notification {
+	case 1: // CBN_SELCHANGE
+		if !dropdown.open {
+			app.saveAppearanceSelection(id)
+		}
+	case 7: // CBN_DROPDOWN
+		*dropdown = dropdownState{open: true}
+	case 8: // CBN_CLOSEUP
+		// Wait until the combo box has finished sending selection notifications.
+		postMessage.Call(app.window, wmDropdownDone, uintptr(id), 0)
+	case 9: // CBN_SELENDOK
+		dropdown.accepted = true
+	case 10: // CBN_SELENDCANCEL
+		dropdown.accepted = false
+	}
+}
+
+func (app *application) finishDropdown(id int) {
+	if !isDropdownID(id) {
+		return
+	}
+	dropdown := &app.ui.dropdowns[dropdownIndex(id)]
+	dropdown.open = false
+	if dropdown.accepted {
+		app.saveAppearanceSelection(id)
+	} else {
+		app.restoreAppearanceChoice(id)
+	}
+}
+
+func isDropdownID(id int) bool {
+	return id == idFont || id == idFontSize
+}
+
+func dropdownIndex(id int) int {
+	return id - idFont
+}
+
+func (app *application) saveAppearanceSelection(id int) {
+	ui := &app.ui
+	next := ui.appearance
+	if id == idFont {
+		index, _, _ := sendMessage.Call(ui.fontBox, cbGetCurSel, 0, 0)
+		if index >= uintptr(len(ui.fontChoices)) {
+			return
+		}
+		next.Font = ui.fontChoices[index]
+	} else {
+		index, _, _ := sendMessage.Call(ui.sizeBox, cbGetCurSel, 0, 0)
+		if index >= uintptr(len(appearanceSizes)) {
+			return
+		}
+		next.Size = appearanceSizes[index]
+	}
+	if next == ui.appearance {
+		return
+	}
+	if err := writeAppearance(ui.appearanceFile, next); err != nil {
+		app.restoreAppearanceChoice(id)
+		errorBox(app.window, "表示設定を保存できませんでした。", err)
+		return
+	}
+	sizeChanged := next.Size != ui.appearance.Size
+	ui.appearance = next
+	app.applyAppearance()
+	if sizeChanged {
+		app.layoutSettings()
+	}
+}
+
+func (app *application) restoreAppearanceChoice(id int) {
+	ui := &app.ui
+	if id == idFont {
+		sendMessage.Call(ui.fontBox, cbSetCurSel, uintptr(ui.fontIndex()), 0)
+	} else {
+		sendMessage.Call(ui.sizeBox, cbSetCurSel, uintptr(slices.Index(appearanceSizes[:], ui.appearance.Size)), 0)
+	}
+}
+
+func (ui *settingsUI) fontIndex() int {
+	return max(0, slices.IndexFunc(ui.fontChoices, func(name string) bool {
+		return strings.EqualFold(name, ui.appearance.Font)
+	}))
 }
 
 func (app *application) saveSettings(next core.Settings) error {
@@ -191,12 +539,20 @@ func readSettings(path string) (core.Settings, error) {
 }
 
 func writeSettings(path string, settings core.Settings) error {
+	data := core.EncodeSettings(settings)
+	if len(data) > core.MaxSettingsBytes {
+		return errors.New("設定ファイルが大きすぎます")
+	}
+	return writeSettingsData(path, data)
+}
+
+func writeSettingsData(path string, data []byte) error {
 	file, err := os.CreateTemp(filepath.Dir(path), ".clipclean-*.json")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(file.Name())
-	_, writeErr := file.Write(core.EncodeSettings(settings))
+	_, writeErr := file.Write(data)
 	if err := errors.Join(writeErr, file.Close()); err != nil {
 		return err
 	}
@@ -275,6 +631,10 @@ func (app *application) transferSettings(export bool) {
 		}
 	default:
 		var next core.Settings
+		selectedHost := ""
+		if app.ui.customIndex >= 0 && app.ui.customIndex < app.settings.CustomServiceCount() {
+			selectedHost = strings.TrimPrefix(app.settings.CustomService(app.ui.customIndex).Host, "www.")
+		}
 		if err == nil {
 			next, err = readSettings(path)
 		}
@@ -282,6 +642,18 @@ func (app *application) transferSettings(export bool) {
 			"現在のURL整理設定を置き換えますか？", 0x124) == 6 {
 			err = app.saveSettings(next)
 			if err == nil {
+				app.ui.customIndex = -1
+				for i := 0; selectedHost != "" && i < next.CustomServiceCount(); i++ {
+					if slices.ContainsFunc(next.CustomService(i).HostList(), func(host string) bool {
+						return strings.TrimPrefix(host, "www.") == selectedHost
+					}) {
+						app.ui.customIndex = i
+						break
+					}
+				}
+				app.ui.editingService = false
+				user32.NewProc("EnableWindow").Call(app.ui.siteList, 1)
+				app.refreshSiteList()
 				app.refreshSettings()
 			}
 		}

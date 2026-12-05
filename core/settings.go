@@ -12,9 +12,12 @@ const MaxSettingsBytes = 64 * 1024
 
 // Settings holds URL cleaning preferences. Its zero value uses the defaults.
 type Settings struct {
-	EmbeddedURLs  bool
-	removeUnknown [siteCount]bool
-	remove        [siteCount]map[string]bool
+	EmbeddedURLs   bool
+	removeUnknown  [siteCount]bool
+	remove         [siteCount]map[string]bool
+	custom         []CustomService
+	defaultService [siteCount]*CustomService
+	defaultDeleted [siteCount]bool
 }
 
 func (s Settings) Removes(site Site, rule Rule) bool {
@@ -25,7 +28,7 @@ func (s Settings) Removes(site Site, rule Rule) bool {
 }
 
 func (s Settings) RemovesUnknown(site Site) bool {
-	return s.removeUnknown[site]
+	return site.AllowsRemovingUnknown() && s.removeUnknown[site]
 }
 
 func (s Settings) WithRemoved(site Site, rule Rule, enabled bool) Settings {
@@ -39,29 +42,37 @@ func (s Settings) WithRemoved(site Site, rule Rule, enabled bool) Settings {
 }
 
 func (s Settings) WithRemovedUnknown(site Site, enabled bool) Settings {
-	s.removeUnknown[site] = enabled
+	s.removeUnknown[site] = site.AllowsRemovingUnknown() && enabled
 	return s
 }
 
 type settingsFile struct {
-	Version      int                    `json:"version"`
-	EmbeddedURLs bool                   `json:"embeddedUrls"`
-	Sites        map[string]siteOptions `json:"sites"`
+	Version        int                    `json:"version"`
+	EmbeddedURLs   bool                   `json:"embeddedUrls"`
+	Sites          map[string]siteOptions `json:"sites"`
+	CustomServices []CustomService        `json:"customServices,omitempty"`
 }
 
 type siteOptions struct {
 	RemoveUnknown bool            `json:"removeUnknown"`
 	Remove        map[string]bool `json:"remove"`
+	Service       *CustomService  `json:"service,omitempty"`
+	Deleted       bool            `json:"deleted,omitempty"`
 }
 
 func EncodeSettings(s Settings) []byte {
-	file := settingsFile{1, s.EmbeddedURLs, make(map[string]siteOptions)}
+	file := settingsFile{1, s.EmbeddedURLs, make(map[string]siteOptions), s.custom}
 	for index, site := range sites {
 		rules := make(map[string]bool, len(site.rules))
 		for _, rule := range site.rules {
 			rules[rule.ID] = s.Removes(Site(index), rule)
 		}
-		file.Sites[site.id] = siteOptions{s.RemovesUnknown(Site(index)), rules}
+		file.Sites[site.id] = siteOptions{
+			RemoveUnknown: s.RemovesUnknown(Site(index)),
+			Remove:        rules,
+			Service:       s.defaultService[index],
+			Deleted:       s.defaultDeleted[index],
+		}
 	}
 	data, _ := json.MarshalIndent(file, "", "  ") // Only maps, strings, booleans and integers.
 	return append(data, '\n')
@@ -116,14 +127,18 @@ func DecodeSettings(data []byte) (Settings, error) {
 		return Settings{}, err
 	}
 	for i, site := range sites {
+		if _, present := options[site.id]; !present && Site(i) > YouTube {
+			continue // Version 1 files written before this service was added.
+		}
 		entry, err := decodeObject(options[site.id], site.id)
 		if err != nil {
 			return Settings{}, err
 		}
-		s.removeUnknown[i], err = readBool(entry, "removeUnknown")
+		removeUnknown, err := readBool(entry, "removeUnknown")
 		if err != nil {
 			return Settings{}, err
 		}
+		s = s.WithRemovedUnknown(Site(i), removeUnknown)
 		rules, err := decodeObject(entry["remove"], "remove")
 		if err != nil {
 			return Settings{}, err
@@ -138,6 +153,46 @@ func DecodeSettings(data []byte) (Settings, error) {
 				s.remove[i][rule.ID] = value
 			}
 		}
+		if _, present := entry["deleted"]; present {
+			s.defaultDeleted[i], err = readBool(entry, "deleted")
+			if err != nil {
+				return Settings{}, err
+			}
+		}
+		if raw, present := entry["service"]; present {
+			var service CustomService
+			if err := json.Unmarshal(raw, &service); err != nil {
+				return Settings{}, invalidField("service")
+			}
+			service, err = validateService(service, Site(i))
+			if err != nil {
+				return Settings{}, err
+			}
+			s.defaultService[i] = &service
+		}
+	}
+	if raw, present := root["customServices"]; present {
+		var services []CustomService
+		if err := json.Unmarshal(raw, &services); err != nil || services == nil {
+			return Settings{}, invalidField("customServices")
+		}
+		hosts := make(map[string]bool, len(services))
+		for _, service := range services {
+			service, err := validateCustomService(service)
+			if err != nil {
+				return Settings{}, err
+			}
+			if err := service.registerHosts(hosts); err != nil {
+				return Settings{}, err
+			}
+			s.custom = append(s.custom, service)
+		}
+		if err := s.checkSettingsSize(); err != nil {
+			return Settings{}, err
+		}
+	}
+	if err := s.validateDefaultState(); err != nil {
+		return Settings{}, err
 	}
 	return s, nil
 }

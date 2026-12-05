@@ -1,0 +1,202 @@
+package core
+
+import (
+	"bytes"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestDefaultHostsBelongToTheirSites(t *testing.T) {
+	for i, hosts := range defaultHosts {
+		if len(hosts) == 0 {
+			t.Fatalf("site %d has no default hosts", i)
+		}
+		for _, host := range hosts {
+			if got, _ := siteFor(host, ""); got != Site(i) {
+				t.Errorf("%s belongs to %d, want %d", host, got, i)
+			}
+		}
+	}
+}
+
+func TestDefaultServiceEditDeleteAndReset(t *testing.T) {
+	initial := Settings{EmbeddedURLs: true}
+	var err error
+	initial, err = initial.WithCustomService(-1, "Own", "own.example", "ref")
+	if err != nil {
+		t.Fatal(err)
+	}
+	initial = initial.WithRemoved(YouTube, sites[YouTube].rules[4], true) // t
+	initial = initial.WithRemoved(X, sites[X].rules[2], false)            // s
+	legacy := EncodeSettings(initial)
+	decoded, err := DecodeSettings(legacy)
+	if err != nil || !bytes.Equal(EncodeSettings(decoded), legacy) {
+		t.Fatalf("old JSON changed after import: %v", err)
+	}
+	if !decoded.HasDefaultService(YouTube) || decoded.DefaultService(YouTube).Name != "YouTube" {
+		t.Fatal("default service is missing")
+	}
+	if !decoded.DefaultService(YouTube).ParameterRemoved(4) {
+		t.Fatal("old chip choice was not retained")
+	}
+	if got := decoded.DefaultServiceParameterDetail(YouTube, 4); got != sites[YouTube].rules[4].Label {
+		t.Fatalf("unexpected detail: %q", got)
+	}
+	edited, err := decoded.WithDefaultService(YouTube, "Video", "youtube.com\nexample.video", "si t custom_*\nregex: track_[0-9]+")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if edited.DefaultService(YouTube).Name != "Video" || edited.DefaultServiceParameterDetail(YouTube, 2) != "" || edited.DefaultServiceParameterDetail(YouTube, 4) != "" {
+		t.Fatal("edited default service name or details are wrong")
+	}
+	if !edited.DefaultService(YouTube).ParameterRemoved(1) {
+		t.Fatal("retained chip choice was lost during edit")
+	}
+	for _, test := range []struct {
+		input, want string
+		supported   bool
+	}{
+		{"https://youtube.com/watch?v=abc&si=1&t=2&feature=3", "https://youtube.com/watch?v=abc&feature=3", true},
+		{"https://youtu.be/abc?si=1", "https://youtu.be/abc?si=1", false},
+		{"https://example.video/watch?v=abc&si=1&custom_id=2&track_12=3", "https://example.video/watch?v=abc", true},
+		{"https://own.example/?ref=1", "https://own.example/", true},
+	} {
+		got := Clean(test.input, edited)
+		if got.Text != test.want || got.Supported != test.supported {
+			t.Errorf("Clean(%q) = %+v, want %q supported=%t", test.input, got, test.want, test.supported)
+		}
+	}
+	edited, err = edited.WithDefaultServiceRemovedUnknown(YouTube, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct{ input, want string }{
+		{"https://youtube.com/watch?v=abc&other=1", "https://youtube.com/watch?v=abc"},
+		{"https://youtube.com/playlist?list=PL1&other=1", "https://youtube.com/playlist?list=PL1"},
+		{"https://youtube.com/results?search_query=go&other=1", "https://youtube.com/results?search_query=go"},
+	} {
+		if got := Clean(test.input, edited).Text; got != test.want {
+			t.Errorf("safeguard: got %q, want %q", got, test.want)
+		}
+	}
+	snapshot := EncodeSettings(edited)
+	imported, err := DecodeSettings(snapshot)
+	if err != nil || !bytes.Equal(EncodeSettings(imported), snapshot) {
+		t.Fatalf("edited service did not survive JSON round trip: %v", err)
+	}
+	if got := imported.DefaultService(YouTube).Name; got != "Video" {
+		t.Fatalf("lost name after import: %s", got)
+	}
+	deleted := imported.WithoutDefaultService(YouTube)
+	if deleted.HasDefaultService(YouTube) || Clean("https://youtube.com/watch?v=abc&si=1", deleted).Supported {
+		t.Fatal("deleted default remains active")
+	}
+	deleted, err = DecodeSettings(EncodeSettings(deleted))
+	if err != nil || deleted.HasDefaultService(YouTube) {
+		t.Fatalf("deletion marker did not survive JSON: %v", err)
+	}
+	reset := deleted.ResetDefaultServices()
+	if !reset.HasDefaultService(YouTube) || reset.DefaultService(YouTube).Name != "YouTube" || reset.DefaultService(YouTube).ParameterRemoved(4) || reset.DefaultService(X).ParameterRemoved(2) == false {
+		t.Fatal("defaults and chip choices were not restored")
+	}
+	if !reset.EmbeddedURLs || reset.CustomServiceCount() != 1 || reset.CustomService(0).Name != "Own" {
+		t.Fatal("reset modified unrelated settings")
+	}
+	if got := Clean("https://youtu.be/abc?si=1", reset).Text; got != "https://youtu.be/abc" {
+		t.Fatalf("restored service did not clean: %s", got)
+	}
+}
+
+func TestDefaultServiceHostConflictsAndPristineToggles(t *testing.T) {
+	settings := Settings{}
+	var err error
+	settings, err = settings.WithDefaultServiceParameterRemoved(X, 2, false)
+	if err != nil || settings.Removes(X, sites[X].rules[2]) || settings.defaultService[X] != nil {
+		t.Fatalf("pristine chip toggle created an overlay: %v", err)
+	}
+	settings, err = settings.WithDefaultServiceRemovedUnknown(X, true)
+	if err != nil || !settings.RemovesUnknown(X) || settings.defaultService[X] != nil {
+		t.Fatalf("pristine unknown toggle created an overlay: %v", err)
+	}
+	if _, err := settings.WithDefaultService(X, "X", "youtube.com", "s"); err == nil {
+		t.Fatal("accepted a host belonging to another built-in service")
+	}
+	settings, err = settings.WithCustomService(-1, "Own", "own.example", "ref")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := settings.WithDefaultService(X, "X", "own.example", "s"); err == nil {
+		t.Fatal("accepted an existing custom host")
+	}
+	settings, err = settings.WithDefaultService(X, "X", "x.com\nreserved.example", "s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := settings.WithCustomService(-1, "Own 2", "reserved.example", "ref"); err == nil {
+		t.Fatal("accepted an edited default host as a custom host")
+	}
+	if _, err := settings.WithDefaultService(Instagram, "Instagram", "reserved.example", "igsh"); err == nil {
+		t.Fatal("accepted another edited default host")
+	}
+	deleted := settings.WithoutDefaultService(X)
+	if _, err := deleted.WithCustomService(-1, "Own 2", "x.com", "ref"); err == nil {
+		t.Fatal("accepted a reserved built-in host after deletion")
+	}
+	malformed := bytes.Replace(EncodeSettings(settings), []byte(`"service": {`), []byte(`"deleted": true, "service": {`), 1)
+	if _, err := DecodeSettings(malformed); err == nil {
+		t.Fatal("accepted simultaneous deletion and overlay")
+	}
+}
+
+func TestEditedDefaultHostAliasesStayExact(t *testing.T) {
+	initial := Settings{}
+	service := initial.DefaultService(X)
+	renamed, err := initial.WithDefaultService(X, "Renamed", strings.Join(service.HostList(), "\n"), strings.Join(service.ParameterEntries(), "\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		host      string
+		supported bool
+	}{
+		{"x.com", true}, {"www.x.com", true}, {"t.co", true},
+		{"www.t.co", false}, {"x.com.", false},
+	} {
+		if got := Clean("https://"+test.host+"/u?utm_source=1", renamed).Supported; got != test.supported {
+			t.Errorf("renamed %s supported=%t, want %t", test.host, got, test.supported)
+		}
+	}
+	listed := slices.DeleteFunc(service.HostList(), func(host string) bool { return host == "www.x.com" })
+	edited, err := renamed.WithDefaultService(X, "Renamed", strings.Join(listed, "\n"), strings.Join(service.ParameterEntries(), "\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if Clean("https://www.x.com/u?utm_source=1", edited).Supported || !Clean("https://x.com/u?utm_source=1", edited).Supported {
+		t.Fatal("removing one displayed alias did not remove just that alias")
+	}
+	unknown, err := renamed.WithDefaultServiceRemovedUnknown(X, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unknown, err = unknown.WithDefaultServiceParameterRemoved(X, 2, false) // s
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := Clean("https://t.co/abc?s=1", unknown).Text; got != "https://t.co/abc" {
+		t.Fatalf("t.co special case changed after rename: %s", got)
+	}
+}
+
+func TestNewTikTokHostIsNotAShortURL(t *testing.T) {
+	settings, err := (Settings{}).WithDefaultService(TikTok, "TikTok", "tiktok.com\nnew.example", "is_from_webapp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := Clean("https://new.example/share?is_from_webapp=1", settings).Text; got != "https://new.example/share" {
+		t.Fatalf("new host inherited short URL restriction: %s", got)
+	}
+	if Clean("https://tiktok.com/share?is_from_webapp=1", settings).Supported {
+		t.Fatal("original TikTok host lost its path gate")
+	}
+}

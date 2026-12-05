@@ -1,4 +1,40 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="always_keep_youtube_ids">動画IDとプレイリスト自体のIDは常に保持</string>
+    <string name="remove_parameters">削除するパラメータ</string>
+    <string name="keep_parameters">削除しないパラメータ</string>
+    <string name="other_parameters">他のパラメータ</string>
+    <string name="other_parameters_detail">一覧にないパラメータ</string>
+    <string name="move_to_keep">タップすると削除しないパラメータへ移動</string>
+    <string name="move_to_remove">タップすると削除するパラメータへ移動</string>
+    <string name="close">閉じる</string>
+    <string name="no_parameters">なし</string>
+    <string name="no_services">サービスがありません。サービスを追加するか、デフォルトのサービスを初期化してください。</string>
+    <string name="reset_default_services">デフォルトのサービスを初期化</string>
+    <string name="reset_default_services_confirmation">デフォルトのサービスへの編集、削除、パラメータの設定を初期状態に戻します。自分で追加したサービスは残ります。</string>
+    <string name="reset">初期化</string>
+    <string name="registered_hosts_title">登録済みのホスト名</string>
+    <string name="registered_hosts_summary">登録済みのホスト名: %1$s</string>
+    <string name="more_hosts"> ほか %1$d 件</string>
+    <string name="show_all_hosts">タップして一覧を表示</string>
+    <string name="long_press_for_details">長押しで詳細を表示</string>
+    <string name="add_custom_service">サービスを追加</string>
+    <string name="edit_service">編集</string>
+    <string name="delete_service">削除</string>
+    <string name="cancel">キャンセル</string>
+    <string name="save">保存</string>
+    <string name="add">追加</string>
+    <string name="delete">削除</string>
+    <string name="service_name_label">サービス名</string>
+    <string name="service_hosts_label">URL またはホスト名</string>
+    <string name="service_hosts_help">短縮 URL も登録できます。複数ある場合は改行で区切ります。URL を入力すると、そのホスト名が登録されます。</string>
+    <string name="service_parameters_label">削除するパラメータ名</string>
+    <string name="service_parameters_help">名前は改行、空白、カンマで区切れます。末尾に * を付けると前方一致になります。</string>
+    <string name="service_regex_help_title">正規表現のヘルプ</string>
+    <string name="service_regex_help_body">行の先頭に「regex:」と半角スペースを置き、その後に正規表現を 1 つ書きます。パラメータ名全体が一致した項目を削除します。\n\nregex: (utm|pk)_[a-z]+\nutm_ または pk_ に半角小文字が続く名前\n\nregex: track_[0-9]{2,4}\ntrack_ に 2～4 桁の半角数字が続く名前</string>
+    <string name="service_regex_help_back">入力に戻る</string>
+    <string name="service_save_failed">サービスを保存できませんでした: %1$s</string>
+    <string name="settings_save_failed">設定を保存できませんでした</string>
+    <string name="required_field">入力してください</string>
+    <string name="delete_service_confirmation">「%1$s」を削除しますか？</string>
 </resources>
