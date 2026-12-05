@@ -102,10 +102,9 @@ func cleanURL(input string, settings Settings) (string, bool) {
 	}
 	host := strings.ToLower(uri.Hostname())
 	site, ok := siteFor(host, uri.Path)
-	var custom []string
+	var custom CustomService
 	if site == siteCount {
-		custom = settings.customParameters(host)
-		ok = len(custom) != 0
+		custom, ok = settings.customServiceFor(host)
 	}
 	if !ok || strings.ContainsAny(uri.Host, "[]") {
 		return "", false
@@ -135,8 +134,8 @@ func cleanURL(input string, settings Settings) (string, bool) {
 		key, value, _ := strings.Cut(entry, "=")
 		name, _ := url.QueryUnescape(key)
 		var remove bool
-		if custom != nil {
-			remove = matchesCustomParameter(custom, name)
+		if site == siteCount {
+			remove = name != "" && (custom.RemoveUnknown || matchesCustomParameter(custom.Parameters, name))
 		} else {
 			remove = shouldRemove(site, host, uri.Path, name, value, settings)
 		}
@@ -173,10 +172,6 @@ func shouldRemove(site Site, host, path, name, rawValue string, settings Setting
 	if site == X && name == "q" && path == "/search" {
 		return false
 	}
-	if host == "maps.app.goo.gl" && name != "g_st" ||
-		site == TikTok && !strings.HasPrefix(path, "/@") && name != "_r" {
-		return false
-	}
 	if site == Rakuten && name == "scid" {
 		value, _ := url.QueryUnescape(rawValue)
 		if strings.HasPrefix(value, "af_") {
@@ -184,16 +179,16 @@ func shouldRemove(site Site, host, path, name, rawValue string, settings Setting
 		}
 	}
 
+	// On short URLs, only the designated share parameter uses the listed rules.
+	shortShareOnly := host == "maps.app.goo.gl" && name != "g_st" ||
+		site == TikTok && !strings.HasPrefix(path, "/@") && name != "_r"
 	for _, rule := range sites[site].rules {
-		if rule.ID == "utm_*" && strings.HasPrefix(strings.ToLower(name), "utm_") {
-			return settings.Removes(site, rule)
-		}
-		if rule.ID == name {
+		if rule.ID == name || rule.ID == "utm_*" && strings.HasPrefix(strings.ToLower(name), "utm_") {
 			// The shortener may point anywhere. X post metadata applies to X URLs only.
 			if host == "t.co" && (name == "s" || name == "t") {
 				break
 			}
-			return settings.Removes(site, rule)
+			return !shortShareOnly && settings.Removes(site, rule)
 		}
 	}
 	return settings.RemovesUnknown(site)

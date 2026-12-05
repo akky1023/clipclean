@@ -29,6 +29,7 @@ const (
 	rulesWidth       = mainWidth - rulesLeft - pageMargin
 	rulesTop         = 61
 	ruleHeight       = 23
+	unknownTop       = settingsHeight - pageMargin - ruleHeight
 
 	cbAddString       = 0x0143
 	cbGetCurSel       = 0x0147
@@ -98,7 +99,7 @@ type settingsUI struct {
 	customKeysText                uintptr
 	ruleButtons                   []uintptr
 	rulesTitle                    uintptr
-	unknown, note                 uintptr
+	unknown, unknownDivider, note uintptr
 	embedded, login               uintptr
 	startupResult                 chan error
 }
@@ -158,6 +159,7 @@ const (
 	combo     = 0x210203 // WS_VSCROLL | WS_TABSTOP | CBS_HASSTRINGS | CBS_DROPDOWNLIST
 	push      = 0x10000  // WS_TABSTOP | BS_PUSHBUTTON
 	multiline = 0x2000   // BS_MULTILINE
+	separator = 0x10     // SS_ETCHEDHORZ
 )
 
 func (app *application) buildSettings() {
@@ -186,11 +188,13 @@ func (app *application) buildRulesPage() {
 		ui.ruleButtons = append(ui.ruleButtons, app.control("BUTTON", "", checkbox,
 			firstRule+i, rulesLeft, rulesTop+int32(i)*ruleHeight, rulesWidth, ruleHeight, false))
 	}
-	ui.unknown = app.control("BUTTON", "リストにないパラメータも削除する", checkbox, idUnknown,
-		rulesLeft, 0, rulesWidth, ruleHeight, false)
+	noteTop := rulesTop + int32(len(core.YouTube.Rules()))*ruleHeight + 8
 	ui.note = app.control("STATIC", "動画IDとプレイリスト自体のIDは常に保持", 0, 0,
-		rulesLeft, 0, rulesWidth, 26, false)
+		rulesLeft, noteTop, rulesWidth, 26, false)
 	app.buildCustomServiceControls()
+	ui.unknownDivider = app.control("STATIC", "", separator, 0, rulesLeft, unknownTop-12, rulesWidth, 2, false)
+	ui.unknown = app.control("BUTTON", "リストにないパラメータも削除する", checkbox, idUnknown,
+		rulesLeft, unknownTop, rulesWidth, ruleHeight, false)
 }
 
 func (app *application) buildPreferencesPage() {
@@ -236,7 +240,7 @@ func (app *application) showPreferences(preferences bool) {
 	}
 	for _, control := range ui.controls[start:end] {
 		// Site-specific visibility is managed by showSite.
-		if control.handle != ui.note && control.handle != ui.unknown &&
+		if control.handle != ui.note && control.handle != ui.unknown && control.handle != ui.unknownDivider &&
 			control.handle != ui.rulesTitle &&
 			!slices.Contains(ui.ruleButtons, control.handle) &&
 			!slices.Contains(ui.customView, control.handle) &&
@@ -341,7 +345,6 @@ func (app *application) layoutSettings() {
 		moveWindow.Call(control.handle, ui.scale(control.x), ui.vertical(control.y),
 			ui.scale(control.width), ui.vertical(control.height), 1)
 	}
-	app.positionSiteFooter(len(ui.site.Rules()))
 }
 
 func (app *application) refreshSettings() {
@@ -378,14 +381,7 @@ func (app *application) showSite(site core.Site) {
 			showWindow.Call(button, 5)
 		}
 	}
-	allowsUnknown := site.AllowsRemovingUnknown()
-	check(ui.unknown, app.settings.RemovesUnknown(site))
-	unknownVisibility := uintptr(0)
-	if allowsUnknown && !ui.preferences && !ui.editingCustom {
-		unknownVisibility = 5
-	}
-	showWindow.Call(ui.unknown, unknownVisibility)
-	app.positionSiteFooter(len(rules))
+	app.showUnknownOption(app.settings.RemovesUnknown(site))
 	var noteVisibility uintptr
 	if site == core.YouTube && !ui.preferences && !ui.editingCustom {
 		noteVisibility = 5 // SW_SHOW
@@ -393,12 +389,12 @@ func (app *application) showSite(site core.Site) {
 	showWindow.Call(ui.note, noteVisibility)
 }
 
-func (app *application) positionSiteFooter(ruleCount int) {
+func (app *application) showUnknownOption(checked bool) {
 	ui := &app.ui
-	y := rulesTop + int32(ruleCount)*ruleHeight
-	moveWindow := user32.NewProc("MoveWindow")
-	moveWindow.Call(ui.unknown, ui.scale(rulesLeft), ui.vertical(y), ui.scale(rulesWidth), ui.vertical(ruleHeight), 1)
-	moveWindow.Call(ui.note, ui.scale(rulesLeft), ui.vertical(y+ruleHeight+8), ui.scale(rulesWidth), ui.vertical(26), 1)
+	check(ui.unknown, checked)
+	visibility := boolArg(!ui.preferences && !ui.editingCustom) * 5 // SW_SHOW
+	showWindow.Call(ui.unknownDivider, visibility)
+	showWindow.Call(ui.unknown, visibility)
 }
 
 func check(button uintptr, checked bool) {
@@ -433,6 +429,7 @@ func (app *application) settingsCommand(id, notification int, control uintptr) {
 	enabled := selected == 1
 	site := app.ui.site
 	next := app.settings
+	var err error
 	switch {
 	case id == idPreferences || id == idBackToRules:
 		app.showPreferences(id == idPreferences)
@@ -446,14 +443,19 @@ func (app *application) settingsCommand(id, notification int, control uintptr) {
 	case id == idImport || id == idExport:
 		app.transferSettings(id == idExport)
 		return
-	case id == idUnknown && app.ui.customIndex < 0:
+	case id == idUnknown && app.ui.customIndex >= 0:
+		next, err = next.WithCustomServiceRemovedUnknown(app.ui.customIndex, enabled)
+	case id == idUnknown:
 		next = next.WithRemovedUnknown(site, enabled)
 	case app.ui.customIndex < 0 && id >= firstRule && id < firstRule+len(site.Rules()):
 		next = next.WithRemoved(site, site.Rules()[id-firstRule], enabled)
 	default:
 		return
 	}
-	if err := app.saveSettings(next); err != nil {
+	if err == nil {
+		err = app.saveSettings(next)
+	}
+	if err != nil {
 		check(control, !enabled)
 		errorBox(app.window, "設定を保存できませんでした。", err)
 	}

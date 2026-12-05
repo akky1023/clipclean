@@ -69,12 +69,14 @@ func TestClean(t *testing.T) {
 		{defaults, "https://www.tiktok.com/@account/photo/123?ttclid=a&lang=ja",
 			"https://www.tiktok.com/@account/photo/123?lang=ja"},
 		{defaults, "https://vt.tiktok.com/abc/?_t=keep&_r=1", "https://vt.tiktok.com/abc/?_t=keep"},
+		{defaults.WithRemovedUnknown(TikTok, true), "https://vt.tiktok.com/abc/?_t=remove&_r=1&utm_source=keep",
+			"https://vt.tiktok.com/abc/?utm_source=keep"},
 		{defaults, "https://www.tiktok.com/t/abc/?_r=1&token=keep", "https://www.tiktok.com/t/abc/?token=keep"},
-		{defaults.WithRemovedUnknown(GoogleMaps, true), "https://www.google.co.jp/maps/dir/?api=1&origin=Tokyo&destination=Kyoto&travelmode=transit&entry=ttu&g_ep=abc&g_st=xyz",
+		{defaults, "https://www.google.co.jp/maps/dir/?api=1&origin=Tokyo&destination=Kyoto&travelmode=transit&entry=ttu&g_ep=abc&g_st=xyz",
 			"https://www.google.co.jp/maps/dir/?api=1&origin=Tokyo&destination=Kyoto&travelmode=transit"},
 		{defaults, "https://maps.google.com/?q=A+B&cid=123&gclid=ad", "https://maps.google.com/?q=A+B&cid=123"},
 		{defaults, "https://maps.app.goo.gl/abc?g_st=ic&token=keep", "https://maps.app.goo.gl/abc?token=keep"},
-		{defaults.WithRemovedUnknown(Facebook, true), "https://m.facebook.com/story.php?story_fbid=123&id=456&mibextid=abc&rdid=xyz",
+		{defaults, "https://m.facebook.com/story.php?story_fbid=123&id=456&mibextid=abc&rdid=xyz",
 			"https://m.facebook.com/story.php?story_fbid=123&id=456"},
 		{defaults, "https://www.facebook.com/watch/?v=123&fbclid=abc", "https://www.facebook.com/watch/?v=123"},
 		{defaults, "https://www.facebook.com/share/r/abc/?mibextid=xyz", "https://www.facebook.com/share/r/abc/"},
@@ -188,5 +190,40 @@ func TestNewServiceSettings(t *testing.T) {
 	want := "https://www.facebook.com/watch?v=123&mibextid=keep"
 	if got := Clean(input, imported); got != (Result{Text: want, Supported: true, Changed: true}) {
 		t.Errorf("imported settings cleaned to %#v", got)
+	}
+}
+
+func TestRemoveUnknownPerBuiltInService(t *testing.T) {
+	links := [...]string{
+		X:          "https://x.com/user/status/1",
+		Instagram:  "https://instagram.com/p/abc/",
+		YouTube:    "https://youtu.be/abc",
+		Amazon:     "https://amazon.co.jp/dp/B012345678",
+		Rakuten:    "https://item.rakuten.co.jp/shop/item/",
+		TikTok:     "https://vt.tiktok.com/abc/",
+		GoogleMaps: "https://maps.app.goo.gl/abc",
+		Facebook:   "https://facebook.com/reel/123",
+	}
+	for site := range SiteCount() {
+		t.Run(Site(site).Label(), func(t *testing.T) {
+			settings, err := DecodeSettings(EncodeSettings(Settings{}.WithRemovedUnknown(Site(site), true)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for other, link := range links {
+				input := link + "?unknown=1#heading"
+				want := Result{input, true, false}
+				if other == site {
+					want = Result{link + "#heading", true, true}
+				}
+				if got := Clean(input, settings); got != want {
+					t.Errorf("Clean(%q) = %+v, want %+v", input, got, want)
+				}
+			}
+		})
+	}
+	settings := Settings{}.WithRemovedUnknown(Amazon, true)
+	if got := Clean("https://amazon.com/dp/B012345678?tag=keep&other=remove", settings).Text; got != "https://amazon.com/dp/B012345678?tag=keep" {
+		t.Errorf("listed disabled parameter was not kept: %q", got)
 	}
 }

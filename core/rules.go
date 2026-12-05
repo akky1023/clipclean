@@ -98,7 +98,7 @@ func SiteCount() int         { return len(sites) }
 func (s Site) Label() string { return sites[s].label }
 func (s Site) Rules() []Rule { return append([]Rule(nil), sites[s].rules...) }
 
-// AllowsRemovingUnknown retains the existing option for the original services.
+// AllowsRemovingUnknown reports whether s is a built-in service.
 func (s Site) AllowsRemovingUnknown() bool {
-	return s == X || s == Instagram || s == YouTube
+	return s >= 0 && s < siteCount
 }

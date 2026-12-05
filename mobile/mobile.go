@@ -80,6 +80,18 @@ func (s *Settings) CustomServiceParameters(index int32) string {
 	return strings.Join(s.value.CustomService(int(index)).Parameters, " ")
 }
 
+func (s *Settings) CustomServiceRemovesUnknown(index int32) bool {
+	return s.value.CustomService(int(index)).RemoveUnknown
+}
+
+func (s *Settings) WithCustomServiceRemovedUnknown(index int32, enabled bool) (*Settings, error) {
+	next, err := s.value.WithCustomServiceRemovedUnknown(int(index), enabled)
+	if err != nil {
+		return nil, err
+	}
+	return &Settings{next}, nil
+}
+
 func (s *Settings) WithCustomService(index int32, name, host, parameters string) (*Settings, error) {
 	next, err := s.value.WithCustomService(int(index), name, host, parameters)
 	if err != nil {

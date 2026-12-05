@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.res.TypedArray;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Build;
@@ -16,6 +17,7 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.Space;
 import android.widget.Spinner;
 import android.widget.Switch;
 import android.widget.TextView;
@@ -28,7 +30,6 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
-import java.util.function.UnaryOperator;
 
 import clipclean.bridge.mobile.Mobile;
 import clipclean.bridge.mobile.Settings;
@@ -142,7 +143,8 @@ public final class MainActivity extends Activity {
 
         LinearLayout rules = new LinearLayout(this);
         rules.setOrientation(LinearLayout.VERTICAL);
-        content.addView(rules);
+        content.addView(rules, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         renderRules(rules, selectedSite);
         sites.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
@@ -162,6 +164,8 @@ public final class MainActivity extends Activity {
     private void renderRules(LinearLayout content, int site) {
         content.removeAllViews();
         int customIndex = customServiceIndex(site);
+        boolean removesUnknown;
+        Toggle toggleUnknown;
         if (customIndex >= 0) {
             TextView host = new TextView(this);
             host.setText(getString(R.string.custom_service_host,
@@ -171,26 +175,44 @@ public final class MainActivity extends Activity {
             parameters.setText(getString(R.string.custom_service_parameters,
                     settings.customServiceParameters(customIndex).replace(' ', '\n')));
             content.addView(parameters);
-            return;
+            removesUnknown = settings.customServiceRemovesUnknown(customIndex);
+            toggleUnknown = (current, checked) -> current.withCustomServiceRemovedUnknown(customIndex, checked);
+        } else {
+            for (int j = 0; j < Mobile.ruleCount(site); j++) {
+                int rule = j;
+                addSwitch(content, Mobile.ruleLabel(site, rule), settings.removes(site, rule),
+                        (current, checked) -> current.withRemoved(site, rule, checked));
+            }
+            if (site == Mobile.YouTubeSite) {
+                TextView retained = new TextView(this);
+                retained.setText(R.string.always_keep_youtube_ids);
+                content.addView(retained);
+            }
+            removesUnknown = settings.removesUnknown(site);
+            toggleUnknown = (current, checked) -> current.withRemovedUnknown(site, checked);
         }
-        for (int j = 0; j < Mobile.ruleCount(site); j++) {
-            int rule = j;
-            addSwitch(content, Mobile.ruleLabel(site, rule), settings.removes(site, rule),
-                    (current, checked) -> current.withRemoved(site, rule, checked));
-        }
-        if (Mobile.allowsRemovingUnknown(site)) {
-            addSwitch(content, "リストにないパラメータも削除する", settings.removesUnknown(site),
-                    (current, checked) -> current.withRemovedUnknown(site, checked));
-        }
-        if (site == Mobile.YouTubeSite) {
-            TextView retained = new TextView(this);
-            retained.setText(R.string.always_keep_youtube_ids);
-            content.addView(retained);
-        }
+        content.addView(new Space(this), new LinearLayout.LayoutParams(0, 0, 1));
+        addDivider(content);
+        addSwitch(content, "リストにないパラメータも削除する", removesUnknown, toggleUnknown);
+    }
+
+    private void addDivider(LinearLayout parent) {
+        View divider = new View(this);
+        TypedArray style = obtainStyledAttributes(new int[] {android.R.attr.listDivider});
+        divider.setBackground(style.getDrawable(0));
+        style.recycle();
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
+        params.topMargin = dp(8);
+        parent.addView(divider, params);
     }
 
     private interface Toggle {
-        Settings apply(Settings previous, boolean checked);
+        Settings apply(Settings previous, boolean checked) throws Exception;
+    }
+
+    private interface SettingsChange {
+        Settings apply(Settings previous) throws Exception;
     }
 
     private void addSwitch(LinearLayout parent, String label, boolean selected, Toggle toggle) {
@@ -355,10 +377,16 @@ public final class MainActivity extends Activity {
                 .show();
     }
 
-    private boolean update(UnaryOperator<Settings> change) {
-        Settings next = change.apply(settings);
+    private boolean update(SettingsChange change) {
+        Settings next;
+        try {
+            next = change.apply(settings);
+        } catch (Exception e) {
+            message(getString(R.string.settings_save_failed));
+            return false;
+        }
         if (!store.save(next)) {
-            message("設定を保存できませんでした");
+            message(getString(R.string.settings_save_failed));
             return false;
         }
         settings = next;

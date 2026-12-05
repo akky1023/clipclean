@@ -85,7 +85,7 @@ func (app *application) showCustomService(index int) {
 	for _, button := range ui.ruleButtons {
 		showWindow.Call(button, 0)
 	}
-	showWindow.Call(ui.unknown, 0)
+	app.showUnknownOption(service.RemoveUnknown)
 	showWindow.Call(ui.note, 0)
 	app.showCustomServiceControls(true)
 }
@@ -112,7 +112,7 @@ func (app *application) beginCustomServiceEdit(index int) {
 	for _, button := range ui.ruleButtons {
 		showWindow.Call(button, 0)
 	}
-	showWindow.Call(ui.unknown, 0)
+	app.showUnknownOption(false)
 	showWindow.Call(ui.note, 0)
 	showWindow.Call(ui.rulesTitle, 0)
 	app.showCustomServiceControls(ui.customIndex >= 0)

@@ -82,3 +82,42 @@ func TestCustomServiceSettings(t *testing.T) {
 		}
 	}
 }
+
+func TestRemoveUnknownPerCustomService(t *testing.T) {
+	settings, err := (Settings{}).WithCustomService(-1, "First", "example.com", "ref")
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings, err = settings.WithCustomService(-1, "Second", "example.org", "ref")
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy, err := DecodeSettings(EncodeSettings(settings))
+	if err != nil || legacy.CustomService(0).RemoveUnknown {
+		t.Fatalf("old custom service should default to keeping unknown parameters: %v", err)
+	}
+	enabled, err := legacy.WithCustomServiceRemovedUnknown(0, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if legacy.CustomService(0).RemoveUnknown {
+		t.Fatal("enabling the option modified the old snapshot")
+	}
+	enabled, err = enabled.WithCustomService(0, "Renamed", "example.com", "source")
+	if err != nil {
+		t.Fatal(err)
+	}
+	imported, err := DecodeSettings(EncodeSettings(enabled))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct{ input, want string }{
+		{"https://www.example.com/?source=1&unknown=2#heading", "https://www.example.com/#heading"},
+		{"https://example.org/?ref=1&unknown=2", "https://example.org/?unknown=2"},
+		{"https://x.com/user/status/1?unknown=2", "https://x.com/user/status/1?unknown=2"},
+	} {
+		if got := Clean(test.input, imported).Text; got != test.want {
+			t.Errorf("Clean(%q) = %q, want %q", test.input, got, test.want)
+		}
+	}
+}

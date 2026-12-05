@@ -9,11 +9,12 @@ import (
 	"unicode/utf8"
 )
 
-// CustomService removes only the configured query parameters from its host.
+// CustomService configures which query parameters to remove from its host.
 type CustomService struct {
-	Name       string   `json:"name"`
-	Host       string   `json:"host"`
-	Parameters []string `json:"parameters"`
+	Name          string   `json:"name"`
+	Host          string   `json:"host"`
+	Parameters    []string `json:"parameters"`
+	RemoveUnknown bool     `json:"removeUnknown,omitempty"`
 }
 
 var hostLabel = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
@@ -31,7 +32,9 @@ func (s Settings) WithCustomService(index int, name, host, parameters string) (S
 	if index < -1 || index >= len(s.custom) {
 		return s, errors.New("サービスが見つかりません")
 	}
-	service, err := validateCustomService(CustomService{name, host, strings.FieldsFunc(parameters, parameterSeparator)})
+	service, err := validateCustomService(CustomService{
+		Name: name, Host: host, Parameters: strings.FieldsFunc(parameters, parameterSeparator),
+	})
 	if err != nil {
 		return s, err
 	}
@@ -46,8 +49,22 @@ func (s Settings) WithCustomService(index int, name, host, parameters string) (S
 	if index == -1 {
 		next.custom = append(next.custom, service)
 	} else {
+		service.RemoveUnknown = s.custom[index].RemoveUnknown
 		next.custom[index] = service
 	}
+	if err := next.checkSettingsSize(); err != nil {
+		return s, err
+	}
+	return next, nil
+}
+
+func (s Settings) WithCustomServiceRemovedUnknown(index int, enabled bool) (Settings, error) {
+	if index < 0 || index >= len(s.custom) {
+		return s, errors.New("サービスが見つかりません")
+	}
+	next := s
+	next.custom = slices.Clone(s.custom)
+	next.custom[index].RemoveUnknown = enabled
 	if err := next.checkSettingsSize(); err != nil {
 		return s, err
 	}
@@ -124,14 +141,14 @@ func customHostKey(host string) string {
 	return strings.TrimPrefix(strings.TrimSuffix(host, "."), "www.")
 }
 
-func (s Settings) customParameters(host string) []string {
+func (s Settings) customServiceFor(host string) (CustomService, bool) {
 	key := customHostKey(host)
 	for _, service := range s.custom {
 		if customHostKey(service.Host) == key {
-			return service.Parameters
+			return service, true
 		}
 	}
-	return nil
+	return CustomService{}, false
 }
 
 func matchesCustomParameter(parameters []string, name string) bool {
