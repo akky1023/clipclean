@@ -21,16 +21,17 @@ import (
 
 const (
 	settingsStyle  = 0x00ca0000 // Caption, system menu and minimize button.
-	settingsWidth  = 692
-	settingsHeight = 390
+	settingsWidth  = 442
+	settingsHeight = 404
 	rulesLeft      = 20
-	rulesWidth     = 374
-	rulesTop       = 92
+	rulesWidth     = settingsWidth - 2*rulesLeft
+	rulesTop       = 103
 	ruleHeight     = 23
 
-	cbAddString = 0x0143
-	cbGetCurSel = 0x0147
-	cbSetCurSel = 0x014e
+	cbAddString       = 0x0143
+	cbGetCurSel       = 0x0147
+	cbSetCurSel       = 0x014e
+	cbSetDroppedWidth = 0x0160
 
 	idEmbedded       = 200
 	idStartup        = 201
@@ -39,6 +40,8 @@ const (
 	idUnknown        = 204
 	idFont           = 205
 	idFontSize       = 206
+	idPreferences    = 207
+	idBackToRules    = 208
 	firstSite        = 210
 	firstRule        = 220
 	wmStartupDone    = 0x8002
@@ -58,21 +61,25 @@ type appearanceDropdown struct {
 }
 
 type settingsUI struct {
-	dpi              int32
-	ready            bool
-	appearanceFile   string
-	appearance       appearanceSettings
-	font, boldFont   uintptr
-	fontChoices      []string
-	fontBox, sizeBox uintptr
-	dropdowns        [2]appearanceDropdown
-	controls         []settingsControl
-	site             core.Site
-	siteButtons      []uintptr
-	ruleButtons      []uintptr
-	unknown, note    uintptr
-	embedded, login  uintptr
-	startupResult    chan error
+	dpi                           int32
+	ready                         bool
+	dark                          bool
+	preferences                   bool
+	preferencesStart              int
+	preferencesButton, backButton uintptr
+	appearanceFile                string
+	appearance                    appearanceSettings
+	font, boldFont                uintptr
+	fontChoices                   []string
+	fontBox, sizeBox              uintptr
+	dropdowns                     [2]appearanceDropdown
+	controls                      []settingsControl
+	site                          core.Site
+	siteButtons                   []uintptr
+	ruleButtons                   []uintptr
+	unknown, note                 uintptr
+	embedded, login               uintptr
+	startupResult                 chan error
 }
 
 func (ui *settingsUI) scale(px int32) uintptr { return uintptr((px*ui.dpi + 48) / 96) }
@@ -97,32 +104,49 @@ func (ui *settingsUI) windowSize() (uintptr, uintptr) {
 	return uintptr(bounds.right - bounds.left), uintptr(bounds.bottom - bounds.top)
 }
 
-func (app *application) showSettings() {
+func (app *application) showWindowPage(preferences bool) {
 	if !app.ui.ready {
 		app.buildSettings()
 		app.ui.ready = true
 	}
+	app.showPreferences(preferences)
 	showWindow.Call(app.window, 9) // SW_RESTORE
 	setForegroundWindow.Call(app.window)
+	app.focusPageNavigation()
 }
 
 func (app *application) control(class, label string, style uintptr, id int, x, y, width, height int32, heading bool) uintptr {
 	ui := &app.ui
 	child, _, _ := createWindow.Call(0, uintptr(unsafe.Pointer(wide(class))), uintptr(unsafe.Pointer(wide(label))),
-		0x50000000|style, ui.scale(x), ui.vertical(y), ui.scale(width), ui.vertical(height), app.window, uintptr(id), app.instance, 0)
+		0x40000000|style, ui.scale(x), ui.vertical(y), ui.scale(width), ui.vertical(height), app.window, uintptr(id), app.instance, 0) // WS_CHILD
 	ui.controls = append(ui.controls, settingsControl{child, x, y, width, height, heading})
 	return child
 }
 
+const (
+	checkbox  = 0x10003  // WS_TABSTOP | BS_AUTOCHECKBOX
+	group     = 0x20000  // WS_GROUP
+	radio     = 0x11009  // WS_TABSTOP | BS_PUSHLIKE | BS_AUTORADIOBUTTON
+	combo     = 0x210203 // WS_VSCROLL | WS_TABSTOP | CBS_HASSTRINGS | CBS_DROPDOWNLIST
+	push      = 0x10000  // WS_TABSTOP | BS_PUSHBUTTON
+	multiline = 0x2000   // BS_MULTILINE
+)
+
 func (app *application) buildSettings() {
 	ui := &app.ui
-	const (
-		checkbox = 0x10003  // WS_TABSTOP | BS_AUTOCHECKBOX
-		group    = 0x20000  // WS_GROUP
-		radio    = 0x11009  // WS_TABSTOP | BS_PUSHLIKE | BS_AUTORADIOBUTTON
-		combo    = 0x210203 // WS_VSCROLL | WS_TABSTOP | CBS_HASSTRINGS | CBS_DROPDOWNLIST
-	)
-	app.control("STATIC", "削除するパラメータ", 0, 0, rulesLeft, 20, rulesWidth, 24, true)
+	app.buildRulesPage()
+	ui.preferencesStart = len(ui.controls)
+	app.buildPreferencesPage()
+	app.buildAppearanceChoices()
+	app.applyAppearance()
+	app.refreshTheme()
+	app.refreshSettings()
+}
+
+func (app *application) buildRulesPage() {
+	ui := &app.ui
+	app.control("STATIC", "削除するパラメータ", 0, 0, rulesLeft, 24, 288, 24, true)
+	ui.preferencesButton = app.control("BUTTON", "設定", push, idPreferences, 334, 16, 88, 32, false)
 	maxRules := 0
 	for i := 0; i < core.SiteCount(); i++ {
 		site := core.Site(i)
@@ -131,7 +155,7 @@ func (app *application) buildSettings() {
 			style |= group
 		}
 		ui.siteButtons = append(ui.siteButtons, app.control("BUTTON", site.Label(), style,
-			firstSite+i, rulesLeft+int32(i)*120, 48, 114, 30, false))
+			firstSite+i, rulesLeft+int32(i)*136, 60, 130, 30, false))
 		maxRules = max(maxRules, len(site.Rules()))
 	}
 	for i := 0; i < maxRules; i++ {
@@ -146,30 +170,82 @@ func (app *application) buildSettings() {
 		rulesLeft, 0, rulesWidth, ruleHeight, false)
 	ui.note = app.control("STATIC", "動画IDとプレイリスト自体のIDは常に保持", 0, 0,
 		rulesLeft, 0, rulesWidth, 26, false)
+}
 
-	const right, rightWidth = 404, 268
-	app.control("STATIC", "動作", 0, 0, right, 20, rightWidth, 24, true)
-	ui.embedded = app.control("BUTTON", "文章や複数行に含まれる\nURLも整理する", checkbox|0x2000,
-		idEmbedded, right, 46, rightWidth, 44, false) // BS_MULTILINE
-	ui.login = app.control("BUTTON", "Windows ログイン時に\n自動起動", checkbox|0x2000,
-		idStartup, right, 93, rightWidth, 42, false)
+func (app *application) buildPreferencesPage() {
+	ui := &app.ui
+	app.control("STATIC", "設定", 0, 0, rulesLeft, 24, 288, 24, true)
+	ui.backButton = app.control("BUTTON", "戻る", push, idBackToRules, 334, 16, 88, 32, false)
 
-	app.control("STATIC", "表示", 0, 0, right, 150, rightWidth, 24, true)
-	app.control("STATIC", "フォント", 0, 0, right, 180, rightWidth, 22, false)
-	ui.fontBox = app.control("COMBOBOX", "", combo, idFont, right, 203, rightWidth, 180, false)
-	app.control("STATIC", "文字サイズ", 0, 0, right, 239, rightWidth, 22, false)
-	ui.sizeBox = app.control("COMBOBOX", "", combo, idFontSize, right, 262, 104, 180, false)
+	app.control("STATIC", "動作", 0, 0, rulesLeft, 66, rulesWidth, 24, true)
+	ui.embedded = app.control("BUTTON", "文章や複数行に含まれるURLも整理する", checkbox|multiline,
+		idEmbedded, rulesLeft, 94, rulesWidth, 40, false)
+	ui.login = app.control("BUTTON", "Windows ログイン時に自動起動", checkbox|multiline,
+		idStartup, rulesLeft, 137, rulesWidth, 32, false)
 
-	app.control("STATIC", "設定ファイル", 0, 0, right, 314, rightWidth, 24, true)
-	app.control("BUTTON", "インポート", 0x10000, idImport, right, 343, 128, 32, false)
-	app.control("BUTTON", "エクスポート", 0x10000, idExport, right+140, 343, 128, 32, false)
-	app.buildAppearanceChoices()
-	app.applyAppearance()
+	app.control("STATIC", "表示", 0, 0, rulesLeft, 192, rulesWidth, 24, true)
+	app.control("STATIC", "フォント", 0, 0, rulesLeft, 227, 118, 24, false)
+	ui.fontBox = app.control("COMBOBOX", "", combo, idFont, 144, 223, 278, 180, false)
+	app.control("STATIC", "文字サイズ", 0, 0, rulesLeft, 264, 118, 24, false)
+	ui.sizeBox = app.control("COMBOBOX", "", combo, idFontSize, 144, 260, 110, 180, false)
+
+	app.control("STATIC", "設定ファイル", 0, 0, rulesLeft, 314, rulesWidth, 24, true)
+	app.control("BUTTON", "インポート", push, idImport, rulesLeft, 349, 128, 32, false)
+	app.control("BUTTON", "エクスポート", push, idExport, rulesLeft+140, 349, 128, 32, false)
+}
+
+func (app *application) showPreferences(preferences bool) {
+	ui := &app.ui
+	ui.preferences = preferences
+	title := "ClipClean"
+	start, end := 0, ui.preferencesStart
+	if preferences {
+		title = "ClipClean の設定"
+		start, end = ui.preferencesStart, len(ui.controls)
+	}
+	for i, control := range ui.controls {
+		if i < start || i >= end {
+			showWindow.Call(control.handle, 0)
+		}
+	}
+	for _, control := range ui.controls[start:end] {
+		// Site-specific visibility is managed by showSite.
+		if control.handle != ui.note && !slices.Contains(ui.ruleButtons, control.handle) {
+			showWindow.Call(control.handle, 5)
+		}
+	}
+	user32.NewProc("SetWindowTextW").Call(app.window, uintptr(unsafe.Pointer(wide(title))))
 	app.refreshSettings()
+}
+
+func (app *application) focusPageNavigation() {
+	target := app.ui.preferencesButton
+	if app.ui.preferences {
+		target = app.ui.backButton
+	}
+	user32.NewProc("SetFocus").Call(target)
+}
+
+func (app *application) refreshTheme() {
+	app.setDarkMode(systemDarkMode())
+}
+
+func (app *application) setDarkMode(dark bool) {
+	ui := &app.ui
+	if ui.dark == dark {
+		return
+	}
+	ui.dark = dark
+	controls := make([]uintptr, 0, len(ui.controls))
+	for _, control := range ui.controls {
+		controls = append(controls, control.handle)
+	}
+	applyDarkTheme(app.window, controls, dark)
 }
 
 func (app *application) buildAppearanceChoices() {
 	ui := &app.ui
+	sendMessage.Call(ui.fontBox, cbSetDroppedWidth, ui.scale(rulesWidth), 0)
 	ui.fontChoices = append([]string{""}, availableFonts(app.window)...)
 	for _, font := range ui.fontChoices {
 		label := font
@@ -249,12 +325,14 @@ func (app *application) showSite(site core.Site) {
 		}
 		setText.Call(button, uintptr(unsafe.Pointer(wide(rules[i].Label))))
 		check(button, app.settings.Removes(site, rules[i]))
-		showWindow.Call(button, 5)
+		if !ui.preferences {
+			showWindow.Call(button, 5)
+		}
 	}
 	check(ui.unknown, app.settings.RemovesUnknown(site))
 	app.positionSiteNote(len(rules))
 	var noteVisibility uintptr
-	if site == core.YouTube {
+	if site == core.YouTube && !ui.preferences {
 		noteVisibility = 5 // SW_SHOW
 	}
 	showWindow.Call(ui.note, noteVisibility)
@@ -292,6 +370,10 @@ func (app *application) settingsCommand(id, notification int, control uintptr) {
 	site := app.ui.site
 	next := app.settings
 	switch {
+	case id == idPreferences || id == idBackToRules:
+		app.showPreferences(id == idPreferences)
+		app.focusPageNavigation()
+		return
 	case id == idEmbedded:
 		next.EmbeddedURLs = enabled
 	case id == idStartup:

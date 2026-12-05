@@ -16,6 +16,9 @@ import (
 const (
 	wmDestroy         = 0x0002
 	wmClose           = 0x0010
+	wmEraseBackground = 0x0014
+	wmSystemColor     = 0x0015
+	wmSettingChange   = 0x001a
 	wmCommand         = 0x0111
 	wmTimer           = 0x0113
 	wmContextMenu     = 0x007b
@@ -23,6 +26,9 @@ const (
 	wmTray            = 0x8001
 	wmColorButton     = 0x0135
 	wmColorStatic     = 0x0138
+	wmColorEdit       = 0x0133
+	wmColorListBox    = 0x0134
+	wmThemeChange     = 0x031a
 	colorWindow       = 5
 
 	idSettings = 101
@@ -153,6 +159,7 @@ func run() error {
 	defer func() {
 		destroyWindow.Call(app.window)
 		app.ui.releaseFonts()
+		releaseDarkTheme()
 	}()
 	if err := app.addTray(); err != nil {
 		return err
@@ -215,7 +222,7 @@ func (app *application) open() error {
 	app.ui.measureDPI()
 	width, height := app.ui.windowSize()
 	window, _, err := createWindow.Call(0, uintptr(unsafe.Pointer(class.className)),
-		uintptr(unsafe.Pointer(wide("ClipClean の設定"))), settingsStyle, useDefault, useDefault,
+		uintptr(unsafe.Pointer(wide("ClipClean"))), settingsStyle, useDefault, useDefault,
 		width, height, 0, 0, app.instance, 0)
 	runtime.KeepAlive(class)
 	if window == 0 {
@@ -269,7 +276,7 @@ func (app *application) trayMenu() {
 	postMessage.Call(app.window, 0, 0, 0)
 	switch handle {
 	case idSettings:
-		app.showSettings()
+		app.showWindowPage(true)
 	case idPause:
 		app.paused = !app.paused
 		if !app.paused {
@@ -289,7 +296,7 @@ func windowProc(window uintptr, msg uint32, wparam, lparam uintptr) uintptr {
 		case wmTray:
 			switch uint32(lparam) {
 			case 0x0202, 0x0203: // Left-button release and double click.
-				app.showSettings()
+				app.showWindowPage(false)
 			case 0x0205, wmContextMenu: // Right-button release and keyboard context menu.
 				app.trayMenu()
 			}
@@ -301,9 +308,32 @@ func windowProc(window uintptr, msg uint32, wparam, lparam uintptr) uintptr {
 			user32.NewProc("PostQuitMessage").Call(0)
 			return 0
 		case wmCommand:
+			if wparam == 2 && lparam == 0 && app.ui.preferences { // IDCANCEL from Escape.
+				app.showPreferences(false)
+				app.focusPageNavigation()
+				return 0
+			}
 			app.settingsCommand(int(wparam&0xffff), int(wparam>>16), lparam)
 			return 0
+		case wmSettingChange, wmSystemColor, wmThemeChange:
+			if app.ui.ready {
+				app.refreshTheme()
+			}
+		case wmEraseBackground:
+			if app.ui.dark {
+				var bounds rect
+				user32.NewProc("GetClientRect").Call(window, uintptr(unsafe.Pointer(&bounds)))
+				paintDarkBackground(wparam, &bounds)
+				return 1
+			}
+		case wmColorEdit, wmColorListBox:
+			if app.ui.dark {
+				return colorDarkInput(wparam, lparam)
+			}
 		case wmColorButton, wmColorStatic:
+			if app.ui.dark {
+				return colorDarkControl(wparam, lparam)
+			}
 			// Keep the control's system text colors and match the window background.
 			defWindowProc.Call(window, uintptr(msg), wparam, lparam)
 			color, _, _ := getSystemColor.Call(colorWindow)
