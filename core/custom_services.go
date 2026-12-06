@@ -30,9 +30,8 @@ type CustomService struct {
 }
 
 // ChecksFinalURL reports whether this service resolves redirects before cleaning.
-// Missing values in older settings retain the default enabled behavior.
 func (s CustomService) ChecksFinalURL() bool {
-	return s.CheckFinalURL == nil || *s.CheckFinalURL
+	return s.CheckFinalURL != nil && *s.CheckFinalURL
 }
 
 var hostLabel = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
@@ -137,8 +136,7 @@ func (s Settings) withCustomService(index int, name, hosts, parameters string, e
 			service.copyParameterDescriptions(previous)
 		}
 		service.RemoveUnknown = previous.RemoveUnknown
-		if service.CheckFinalURL == nil {
-		}
+		service.CheckFinalURL = previous.CheckFinalURL
 		for _, parameter := range service.Parameters {
 			if slices.Contains(previous.DisabledParameters, parameter) {
 				service.DisabledParameters = append(service.DisabledParameters, parameter)

@@ -26,17 +26,17 @@ func TestCleanChecksRedirectBeforeRemovingParameters(t *testing.T) {
 		}
 		return url.Parse(want + "&igsh=share&unknown=tracking")
 	}
-	if got := cleanText(t.Context(), "投稿（"+input+"）。", Settings{EmbeddedURLs: true}, resolve); got != (Result{"投稿（" + want + "）。", true, true}) || checks != 1 {
-		t.Fatalf("resolved result = %#v, checks = %d", got, checks)
-	}
-	settings, err := (Settings{}).WithDefaultServiceFinalURLCheck(Instagram, false)
+	settings, err := (Settings{EmbeddedURLs: true}).WithDefaultServiceFinalURLCheck(Instagram, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := cleanText(t.Context(), input, settings, resolve); got != (Result{"https://www.instagram.com/share/reel/abc/", true, true}) || checks != 1 {
+	if got := cleanText(t.Context(), "投稿（"+input+"）。", settings, resolve); got != (Result{"投稿（" + want + "）。", true, true}) || checks != 1 {
+		t.Fatalf("resolved result = %#v, checks = %d", got, checks)
+	}
+	if got := cleanText(t.Context(), input, Settings{}, resolve); got != (Result{"https://www.instagram.com/share/reel/abc/", true, true}) || checks != 1 {
 		t.Fatalf("disabled result = %#v, checks = %d", got, checks)
 	}
-	if got := cleanText(t.Context(), input, Settings{}, func(context.Context, *url.URL) (*url.URL, error) {
+	if got := cleanText(t.Context(), input, settings, func(context.Context, *url.URL) (*url.URL, error) {
 		return nil, errors.New("redirect check failed")
 	}); got != (Result{input, true, false}) {
 		t.Fatalf("failed check result = %#v", got)
@@ -46,20 +46,28 @@ func TestCleanChecksRedirectBeforeRemovingParameters(t *testing.T) {
 func TestCleanUsesDestinationService(t *testing.T) {
 	const input = "https://l.instagram.com/?u=https%3A%2F%2Fyoutube.com%2Fwatch%3Fv%3D1&h=signature"
 	const destination = "https://youtube.com/watch?v=1&t=20&si=share&extra=keep"
+	settings, err := (Settings{}).WithDefaultServiceFinalURLCheck(Instagram, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings, err = settings.WithDefaultServiceFinalURLCheck(X, true)
+	if err != nil {
+		t.Fatal(err)
+	}
 	resolve := func(_ context.Context, _ *url.URL) (*url.URL, error) { return url.Parse(destination) }
-	if got := cleanText(t.Context(), input, Settings{}, resolve); got != (Result{"https://youtube.com/watch?v=1&t=20&extra=keep", true, true}) {
+	if got := cleanText(t.Context(), input, settings, resolve); got != (Result{"https://youtube.com/watch?v=1&t=20&extra=keep", true, true}) {
 		t.Fatalf("resolved cross-service result = %#v", got)
 	}
 	const shortURL = "https://t.co/abc"
 	const finalURL = "https://example.org/article"
-	if got := cleanText(t.Context(), shortURL, Settings{}, func(context.Context, *url.URL) (*url.URL, error) {
+	if got := cleanText(t.Context(), shortURL, settings, func(context.Context, *url.URL) (*url.URL, error) {
 		return url.Parse(finalURL)
 	}); got != (Result{finalURL, true, true}) {
 		t.Fatalf("resolved short URL without query = %#v", got)
 	}
 
 	const unregistered = "https://unregistered.example/?utm_source=x"
-	if got := cleanText(t.Context(), unregistered, Settings{}, func(context.Context, *url.URL) (*url.URL, error) {
+	if got := cleanText(t.Context(), unregistered, settings, func(context.Context, *url.URL) (*url.URL, error) {
 		t.Fatal("resolver called for an unregistered URL")
 		return nil, nil
 	}); got != (Result{"https://unregistered.example/", true, true}) {
@@ -69,18 +77,18 @@ func TestCleanUsesDestinationService(t *testing.T) {
 
 func TestCleanPreservesURLWhenHTTPSCheckIsUnavailable(t *testing.T) {
 	const input = "http://instagram.com/p/abc/?igsh=share&img_index=2"
-	if got := Clean(input, Settings{}); got != (Result{input, true, false}) {
-		t.Fatalf("insecure input result = %#v", got)
-	}
-	settings, err := (Settings{}).WithDefaultServiceFinalURLCheck(Instagram, false)
+	settings, err := (Settings{}).WithDefaultServiceFinalURLCheck(Instagram, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := Clean(input, settings); got != (Result{"http://instagram.com/p/abc/?img_index=2", true, true}) {
+	if got := Clean(input, settings); got != (Result{input, true, false}) {
+		t.Fatalf("insecure input result = %#v", got)
+	}
+	if got := Clean(input, Settings{}); got != (Result{"http://instagram.com/p/abc/?img_index=2", true, true}) {
 		t.Fatalf("local-only result = %#v", got)
 	}
 	const relay = "https://l.instagram.com/?u=https%3A%2F%2Fexample.org%2F&h=signature"
-	if got := Clean(relay, settings); got != (Result{relay, true, false}) {
+	if got := Clean(relay, Settings{}); got != (Result{relay, true, false}) {
 		t.Fatalf("local-only relay result = %#v", got)
 	}
 }

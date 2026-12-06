@@ -108,10 +108,8 @@ func (s Settings) ChecksDefaultServiceFinalURL(site Site) bool {
 	if !s.HasDefaultService(site) {
 		return false
 	}
-	if configured := s.checkDefaultFinalURL[site]; configured != nil {
-		return *configured
-	}
-	return true
+	configured := s.checkDefaultFinalURL[site]
+	return configured != nil && *configured
 }
 
 func (s Settings) WithDefaultServiceFinalURLCheck(site Site, enabled bool) (Settings, error) {

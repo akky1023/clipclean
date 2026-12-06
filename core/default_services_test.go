@@ -20,36 +20,45 @@ func TestDefaultHostsBelongToTheirSites(t *testing.T) {
 	}
 }
 
-func TestRedirectChecksArePerServiceAndDefaultOn(t *testing.T) {
+func TestRedirectChecksArePerServiceAndDefaultOff(t *testing.T) {
 	settings := Settings{}
-	if !settings.ChecksDefaultServiceFinalURL(Instagram) || !settings.ChecksDefaultServiceFinalURL(YouTube) {
-		t.Fatal("built-in redirect checks should default to on")
+	for site := range SiteCount() {
+		if settings.ChecksDefaultServiceFinalURL(Site(site)) {
+			t.Fatalf("built-in redirect check for %s should default to off", Site(site).Label())
+		}
 	}
-	updated, err := settings.WithDefaultServiceFinalURLCheck(Instagram, false)
+	updated, err := settings.WithDefaultServiceFinalURLCheck(Instagram, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if updated.ChecksDefaultServiceFinalURL(Instagram) || !updated.ChecksDefaultServiceFinalURL(YouTube) || updated.defaultService[Instagram] != nil {
+	if !updated.ChecksDefaultServiceFinalURL(Instagram) || updated.ChecksDefaultServiceFinalURL(YouTube) || updated.defaultService[Instagram] != nil {
 		t.Fatal("changing one redirect check affected another service or created a service overlay")
 	}
 	updated, err = updated.WithCustomService(-1, "Own", "own.example", "ref")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !updated.ChecksCustomServiceFinalURL(0) {
-		t.Fatal("custom service redirect check should default to on")
+	if updated.ChecksCustomServiceFinalURL(0) {
+		t.Fatal("custom service redirect check should default to off")
 	}
-	updated, err = updated.WithCustomServiceFinalURLCheck(0, false)
-	if err != nil || updated.ChecksCustomServiceFinalURL(0) {
-		t.Fatalf("custom service redirect check did not turn off: %v", err)
+	updated, err = updated.WithCustomServiceFinalURLCheck(0, true)
+	if err != nil || !updated.ChecksCustomServiceFinalURL(0) {
+		t.Fatalf("custom service redirect check did not turn on: %v", err)
+	}
+	updated, err = updated.WithCustomService(0, "Renamed", "own.example", "ref")
+	if err != nil || !updated.ChecksCustomServiceFinalURL(0) {
+		t.Fatalf("editing the custom service lost its opt-in: %v", err)
 	}
 	encoded := EncodeSettings(updated)
 	decoded, err := DecodeSettings(encoded)
 	if err != nil || !bytes.Equal(EncodeSettings(decoded), encoded) {
 		t.Fatalf("redirect settings round trip failed: %v", err)
 	}
-	if decoded.ChecksDefaultServiceFinalURL(Instagram) || !decoded.ChecksDefaultServiceFinalURL(YouTube) || decoded.ChecksCustomServiceFinalURL(0) {
+	if !decoded.ChecksDefaultServiceFinalURL(Instagram) || decoded.ChecksDefaultServiceFinalURL(YouTube) || !decoded.ChecksCustomServiceFinalURL(0) {
 		t.Fatal("redirect check choices changed after import")
+	}
+	if decoded.ResetDefaultServices().ChecksDefaultServiceFinalURL(Instagram) {
+		t.Fatal("reset should restore the built-in redirect check to off")
 	}
 }
 
