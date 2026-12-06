@@ -1,10 +1,12 @@
 package core
 
 import (
+	"context"
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -24,10 +26,23 @@ func isSpace(r rune) bool {
 }
 
 func Clean(text string, settings Settings) Result {
+	return CleanContext(context.Background(), text, settings)
+}
+
+// CleanContext bounds redirect checks for all URLs in a clipboard entry.
+func CleanContext(ctx context.Context, text string, settings Settings) Result {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	return cleanText(ctx, text, settings, resolveRedirect)
+}
+
+type redirectResolver func(context.Context, *url.URL) (*url.URL, error)
+
+func cleanText(ctx context.Context, text string, settings Settings, resolve redirectResolver) Result {
 	if !settings.EmbeddedURLs {
 		left := strings.TrimLeftFunc(text, isSpace)
 		input := strings.TrimRightFunc(left, isSpace)
-		cleaned, supported := cleanURL(input, settings)
+		cleaned, supported := cleanURL(ctx, input, settings, resolve)
 		if !supported || cleaned == input {
 			return Result{text, supported, false}
 		}
@@ -50,7 +65,7 @@ func Clean(text string, settings Settings) Result {
 		}
 		offset = end
 		input := trimProsePunctuation(text[start:end])
-		cleaned, ok := cleanURL(input, settings)
+		cleaned, ok := cleanURL(ctx, input, settings, resolve)
 		supported = supported || ok
 		if ok && cleaned != input {
 			output.WriteString(text[previous:start])
@@ -92,39 +107,75 @@ func trimProsePunctuation(text string) string {
 	return text
 }
 
-func cleanURL(input string, settings Settings) (string, bool) {
+func parseCleanURL(input string) *url.URL {
 	if invalidURIChar.MatchString(input) {
-		return "", false
+		return nil
 	}
 	uri, err := url.Parse(input)
-	if err != nil || uri.User != nil || (uri.Scheme != "http" && uri.Scheme != "https") {
-		return "", false
+	if err != nil || uri.Hostname() == "" || uri.User != nil || (uri.Scheme != "http" && uri.Scheme != "https") {
+		return nil
 	}
-	host := strings.ToLower(uri.Hostname())
-	site, ok := settings.defaultSiteFor(host, uri.Path)
-	var custom CustomService
-	if site == siteCount {
-		custom, ok = settings.customServiceFor(host)
-	}
-	if !ok || strings.ContainsAny(uri.Host, "[]") {
-		return "", false
+	if strings.ContainsAny(uri.Host, "[]") {
+		return nil
 	}
 	if port := uri.Port(); port != "" {
 		if _, err := strconv.ParseInt(port, 10, 32); err != nil {
-			return "", false
+			return nil
 		}
 	}
-	head, fragment, hasFragment := strings.Cut(input, "#")
+	head, fragment, _ := strings.Cut(input, "#")
 	if strings.Contains(fragment, "#") || strings.ContainsAny(strings.SplitN(head, "?", 2)[0], "[]") {
+		return nil
+	}
+	// net/url validates percent escapes in the path and fragment only.
+	if _, err := url.QueryUnescape(uri.RawQuery); err != nil {
+		return nil
+	}
+	return uri
+}
+
+func matchService(input, host, path string, settings Settings) (Site, CustomService, bool) {
+	site, matched := settings.defaultSiteFor(host, path, input)
+	if site != siteCount {
+		return site, CustomService{}, matched
+	}
+	if custom, matched := settings.customServiceForHost(host, input); matched {
+		return siteCount, custom, true
+	}
+	return settings.serviceForURL(input)
+}
+
+func cleanURL(ctx context.Context, input string, settings Settings, resolve redirectResolver) (string, bool) {
+	uri := parseCleanURL(input)
+	if uri == nil {
 		return "", false
+	}
+	host := strings.ToLower(uri.Hostname())
+	site, custom, matchedService := matchService(input, host, uri.Path, settings)
+	redirected := false
+	if matchedService && (site == siteCount && custom.ChecksFinalURL() ||
+		site != siteCount && settings.ChecksDefaultServiceFinalURL(site)) {
+		final, err := resolve(ctx, uri)
+		if err != nil {
+			return input, true
+		}
+		if destination := final.String(); destination != uri.String() {
+			final = parseCleanURL(destination)
+			if final == nil {
+				return input, true
+			}
+			input, uri, redirected = destination, final, true
+			host = strings.ToLower(uri.Hostname())
+			site, custom, matchedService = matchService(input, host, uri.Path, settings)
+		}
+	}
+	// A link shim still needs its destination and signature when used locally.
+	if site == Instagram && host == "l.instagram.com" {
+		return input, matchedService || redirected
 	}
 	query := uri.RawQuery
-	// net/url validates percent escapes in the path and fragment only.
-	if _, err := url.QueryUnescape(query); err != nil {
-		return "", false
-	}
 	if query == "" {
-		return input, true
+		return input, matchedService || redirected
 	}
 
 	entries := strings.Split(query, "&")
@@ -134,11 +185,14 @@ func cleanURL(input string, settings Settings) (string, bool) {
 		key, value, _ := strings.Cut(entry, "=")
 		name, _ := url.QueryUnescape(key)
 		var remove bool
-		if site == siteCount {
+		switch {
+		case !matchedService:
+			remove = utm.matchesParameter(name)
+		case site == siteCount:
 			remove = custom.shouldRemoveParameter(name)
-		} else if settings.defaultService[site] != nil {
+		case settings.defaultService[site] != nil:
 			remove = settings.shouldRemoveDefault(site, host, uri.Path, name, value)
-		} else {
+		default:
 			remove = shouldRemove(site, host, uri.Path, name, value, settings)
 		}
 		if !remove {
@@ -147,9 +201,10 @@ func cleanURL(input string, settings Settings) (string, bool) {
 		}
 	}
 	if len(kept) == len(entries) {
-		return input, true
+		return input, matchedService || redirected
 	}
 
+	head, fragment, hasFragment := strings.Cut(input, "#")
 	output := head[:strings.IndexByte(head, '?')]
 	if hasParameter {
 		output += "?" + strings.Join(kept, "&")
@@ -181,16 +236,16 @@ func shouldRemove(site Site, host, path, name, rawValue string, settings Setting
 		}
 	}
 
-	// On short URLs, only the designated share parameter uses the listed rules.
+	// Short URLs use the UTM rule and the designated share rule.
 	shortShareOnly := host == "maps.app.goo.gl" && name != "g_st" ||
 		site == TikTok && !strings.HasPrefix(path, "/@") && name != "_r"
 	for _, rule := range sites[site].rules {
-		if rule.ID == name || rule.ID == "utm_*" && strings.HasPrefix(strings.ToLower(name), "utm_") {
+		if rule.matchesParameter(name) {
 			// The shortener may point anywhere. X post metadata applies to X URLs only.
 			if host == "t.co" && (name == "s" || name == "t") {
 				break
 			}
-			return !shortShareOnly && settings.Removes(site, rule)
+			return (rule.ID == utm.ID || !shortShareOnly) && settings.Removes(site, rule)
 		}
 	}
 	return settings.RemovesUnknown(site)
@@ -202,7 +257,7 @@ func siteFor(host, path string) (Site, bool) {
 	switch host {
 	case "x.com", "www.x.com", "mobile.x.com", "twitter.com", "www.twitter.com", "mobile.twitter.com", "t.co":
 		return X, true
-	case "instagram.com", "www.instagram.com", "m.instagram.com", "instagr.am", "www.instagr.am":
+	case "instagram.com", "www.instagram.com", "m.instagram.com", "l.instagram.com", "instagr.am", "www.instagr.am":
 		return Instagram, true
 	case "youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be":
 		return YouTube, true

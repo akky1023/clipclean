@@ -24,8 +24,9 @@ var (
 )
 
 type appearanceSettings struct {
-	Font string `json:"font"`
-	Size int    `json:"size"`
+	Font                      string `json:"font"`
+	Size                      int    `json:"size"`
+	DisableParameterAnimation bool   `json:"disableParameterAnimation,omitempty"`
 }
 
 type appearanceFile struct {

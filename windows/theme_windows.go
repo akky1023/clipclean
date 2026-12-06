@@ -16,6 +16,7 @@ const (
 	dwmDarkModeLegacy    = 19
 	darkWindowColor      = 0x00202020
 	darkInputColor       = 0x00303030
+	darkOutlineColor     = 0x00707070
 	darkTextColor        = 0x00f2f2f2
 	darkDisabledText     = 0x00909090
 )
@@ -153,6 +154,59 @@ func paintDarkBackground(dc uintptr, bounds *rect) {
 	ensureDarkBrush()
 	if darkThemeBrush != 0 {
 		user32.NewProc("FillRect").Call(dc, uintptr(unsafe.Pointer(bounds)), darkThemeBrush)
+	}
+}
+
+func (app *application) drawDarkPushButton(address uintptr) {
+	var item siteListDrawItem
+	readDrawItem.Call(uintptr(unsafe.Pointer(&item)), address, unsafe.Sizeof(item))
+	saved, _, _ := saveDC.Call(item.dc)
+	if saved == 0 {
+		return
+	}
+	defer restoreDC.Call(item.dc, saved)
+
+	const pressed, disabled, focused, hot, noFocusRect = 0x01, 0x04, 0x10, 0x40, 0x200
+	fill, ink := uintptr(darkInputColor), uintptr(darkTextColor)
+	switch {
+	case item.state&disabled != 0:
+		ink = darkDisabledText
+	case item.state&pressed != 0:
+		fill = 0x00484848
+	case item.state&hot != 0:
+		fill = 0x003c3c3c
+	}
+
+	bounds := item.bounds
+	paintDarkBackground(item.dc, &bounds)
+	brush, _, _ := gdi32.NewProc("CreateSolidBrush").Call(fill)
+	pen, _, _ := gdi32.NewProc("CreatePen").Call(0, 1, darkOutlineColor)
+	previousBrush, _, _ := selectGDIFont.Call(item.dc, brush)
+	previousPen, _, _ := selectGDIFont.Call(item.dc, pen)
+	radius := app.ui.scale(8)
+	gdi32.NewProc("RoundRect").Call(item.dc, uintptr(bounds.left), uintptr(bounds.top),
+		uintptr(bounds.right), uintptr(bounds.bottom), radius, radius)
+	selectGDIFont.Call(item.dc, previousPen)
+	selectGDIFont.Call(item.dc, previousBrush)
+	gdi32.NewProc("DeleteObject").Call(pen)
+	gdi32.NewProc("DeleteObject").Call(brush)
+
+	font := app.ui.font
+	if font == 0 {
+		font = stockGUIFont()
+	}
+	selectGDIFont.Call(item.dc, font)
+	setTextColor.Call(item.dc, ink)
+	setBkMode.Call(item.dc, 1) // TRANSPARENT
+	drawText.Call(item.dc, uintptr(unsafe.Pointer(wide(windowText(item.window)))), ^uintptr(0),
+		uintptr(unsafe.Pointer(&bounds)), 0x0825) // DT_NOPREFIX | DT_SINGLELINE | DT_VCENTER | DT_CENTER
+	if item.state&(focused|noFocusRect) == focused {
+		inset := int32(app.ui.scale(4))
+		bounds.left += inset
+		bounds.top += inset
+		bounds.right -= inset
+		bounds.bottom -= inset
+		drawFocusRect.Call(item.dc, uintptr(unsafe.Pointer(&bounds)))
 	}
 }
 

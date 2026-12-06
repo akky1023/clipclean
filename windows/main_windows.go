@@ -45,6 +45,7 @@ var (
 	createWindow        = user32.NewProc("CreateWindowExW")
 	sendMessage         = user32.NewProc("SendMessageW")
 	showWindow          = user32.NewProc("ShowWindow")
+	setWindowPos        = user32.NewProc("SetWindowPos")
 	setForegroundWindow = user32.NewProc("SetForegroundWindow")
 	destroyWindow       = user32.NewProc("DestroyWindow")
 	postMessage         = user32.NewProc("PostMessageW")
@@ -222,7 +223,7 @@ func (app *application) open() error {
 	const useDefault = 0x80000000
 	app.ui.measureDPI()
 	width, height := app.ui.windowSize()
-	window, _, err := createWindow.Call(0, uintptr(unsafe.Pointer(class.className)),
+	window, _, err := createWindow.Call(settingsExStyle, uintptr(unsafe.Pointer(class.className)),
 		uintptr(unsafe.Pointer(wide("ClipClean"))), settingsStyle, useDefault, useDefault,
 		width, height, 0, 0, app.instance, 0)
 	runtime.KeepAlive(class)
@@ -280,9 +281,7 @@ func (app *application) trayMenu() {
 		app.showWindowPage(true)
 	case idPause:
 		app.paused = !app.paused
-		if !app.paused {
-			app.monitor.ignoreCurrent(app.window)
-		}
+		app.monitor.ignoreCurrent(app.window)
 		app.updateTip()
 		notifyIcon.Call(1, uintptr(unsafe.Pointer(&app.tray))) // NIM_MODIFY
 	case idQuit:
@@ -303,6 +302,7 @@ func windowProc(window uintptr, msg uint32, wparam, lparam uintptr) uintptr {
 			}
 			return 0
 		case wmClose:
+			app.stopChipAnimation()
 			showWindow.Call(window, 0)
 			return 0
 		case wmDestroy:
@@ -325,8 +325,16 @@ func windowProc(window uintptr, msg uint32, wparam, lparam uintptr) uintptr {
 			app.settingsCommand(int(wparam&0xffff), int(wparam>>16), lparam)
 			return 0
 		case wmDrawItem:
+			if app.ui.dark && app.ui.pushButtons[int(wparam)] != 0 && lparam != 0 {
+				app.drawDarkPushButton(lparam)
+				return 1
+			}
 			if wparam == idSiteSelector && lparam != 0 {
 				app.drawSiteListRow(lparam)
+				return 1
+			}
+			if wparam == idHostsSummary && lparam != 0 {
+				app.drawServiceHosts(lparam)
 				return 1
 			}
 			if wparam >= firstChip && wparam < uintptr(firstChip+len(app.ui.chips.buttons)) && lparam != 0 {
@@ -344,6 +352,7 @@ func windowProc(window uintptr, msg uint32, wparam, lparam uintptr) uintptr {
 			}
 		case wmSettingChange, wmSystemColor, wmThemeChange:
 			if app.ui.ready {
+				app.stopChipAnimation()
 				app.refreshTheme()
 			}
 		case wmEraseBackground:
@@ -370,9 +379,19 @@ func windowProc(window uintptr, msg uint32, wparam, lparam uintptr) uintptr {
 		case wmClipboardUpdate:
 			app.monitor.update(window, true, app.paused, app.settings)
 			return 0
+		case wmClipboardCleanDone:
+			app.monitor.finish(window)
+			return 0
 		case wmTimer:
-			if wparam == clipboardTimer {
+			switch wparam {
+			case clipboardTimer:
 				app.monitor.update(window, false, app.paused, app.settings)
+				return 0
+			case clipboardFinishTimer:
+				app.monitor.finish(window)
+				return 0
+			case chipAnimationTimer:
+				app.advanceChipAnimation()
 				return 0
 			}
 		case uint32(app.taskbarCreated):

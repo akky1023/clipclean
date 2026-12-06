@@ -96,6 +96,18 @@ func (s *Settings) DefaultServiceRemovesUnknown(site int32) bool {
 	return s.value.DefaultService(core.Site(site)).RemoveUnknown
 }
 
+func (s *Settings) DefaultServiceChecksRedirect(site int32) bool {
+	return s.value.ChecksDefaultServiceFinalURL(core.Site(site))
+}
+
+func (s *Settings) WithDefaultServiceChecksRedirect(site int32, enabled bool) (*Settings, error) {
+	next, err := s.value.WithDefaultServiceFinalURLCheck(core.Site(site), enabled)
+	if err != nil {
+		return nil, err
+	}
+	return &Settings{next}, nil
+}
+
 func (s *Settings) WithDefaultService(site int32, name, hosts, parameters string) (*Settings, error) {
 	next, err := s.value.WithDefaultService(core.Site(site), name, hosts, parameters)
 	if err != nil {
@@ -164,6 +176,18 @@ func (s *Settings) WithCustomServiceParameterRemoved(index, parameterIndex int32
 
 func (s *Settings) CustomServiceRemovesUnknown(index int32) bool {
 	return s.value.CustomService(int(index)).RemoveUnknown
+}
+
+func (s *Settings) CustomServiceChecksRedirect(index int32) bool {
+	return s.value.CustomService(int(index)).ChecksFinalURL()
+}
+
+func (s *Settings) WithCustomServiceChecksRedirect(index int32, enabled bool) (*Settings, error) {
+	next, err := s.value.WithCustomServiceFinalURLCheck(int(index), enabled)
+	if err != nil {
+		return nil, err
+	}
+	return &Settings{next}, nil
 }
 
 func (s *Settings) WithCustomServiceRemovedUnknown(index int32, enabled bool) (*Settings, error) {

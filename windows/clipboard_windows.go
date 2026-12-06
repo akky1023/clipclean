@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"sync"
 	"unicode/utf16"
 	"unsafe"
 
@@ -8,9 +10,11 @@ import (
 )
 
 const (
-	clipboardTimer    = 1
-	cfUnicodeText     = 13
-	maxClipboardBytes = 512 * 1024
+	clipboardTimer       = 1
+	clipboardFinishTimer = 3
+	wmClipboardCleanDone = 0x8004
+	cfUnicodeText        = 13
+	maxClipboardBytes    = 512 * 1024
 )
 
 var (
@@ -36,7 +40,19 @@ type clipboardMonitor struct {
 	listening      bool
 	lastSequence   uintptr
 	retries        int
+	finishRetries  int
 	skippedFormats []uintptr
+	generation     uint64
+	cancel         context.CancelFunc
+	completedMu    sync.Mutex
+	completed      []clipboardCleanResult
+}
+
+type clipboardCleanResult struct {
+	generation uint64
+	sequence   uintptr
+	input      string
+	text       string
 }
 
 func (monitor *clipboardMonitor) start(window uintptr) error {
@@ -61,12 +77,27 @@ func (monitor *clipboardMonitor) start(window uintptr) error {
 
 func (monitor *clipboardMonitor) stop(window uintptr) {
 	killTimer.Call(window, clipboardTimer)
+	monitor.cancelPending(window)
 	user32.NewProc("RemoveClipboardFormatListener").Call(window)
 }
 
 func (monitor *clipboardMonitor) ignoreCurrent(window uintptr) {
 	killTimer.Call(window, clipboardTimer)
+	monitor.cancelPending(window)
 	monitor.lastSequence, _, _ = clipboardSequence.Call()
+}
+
+func (monitor *clipboardMonitor) cancelPending(window uintptr) {
+	killTimer.Call(window, clipboardFinishTimer)
+	monitor.finishRetries = 0
+	monitor.generation++
+	if monitor.cancel != nil {
+		monitor.cancel()
+		monitor.cancel = nil
+	}
+	monitor.completedMu.Lock()
+	monitor.completed = nil
+	monitor.completedMu.Unlock()
 }
 
 func (monitor *clipboardMonitor) update(window uintptr, changed, paused bool, settings core.Settings) {
@@ -75,6 +106,7 @@ func (monitor *clipboardMonitor) update(window uintptr, changed, paused bool, se
 	}
 	if changed {
 		monitor.retries = 0
+		monitor.cancelPending(window)
 	}
 	killTimer.Call(window, clipboardTimer)
 	sequence, _, _ := clipboardSequence.Call()
@@ -89,24 +121,78 @@ func (monitor *clipboardMonitor) update(window uintptr, changed, paused bool, se
 		}
 		return
 	}
-	defer closeClipboard.Call()
-
-	// Read and replace while holding the clipboard lock.
+	// Take a snapshot and release the clipboard before checking redirects.
 	monitor.lastSequence, _, _ = clipboardSequence.Call()
+	sequence = monitor.lastSequence
 	if owner, _, _ := clipboardOwner.Call(); owner == window {
+		closeClipboard.Call()
 		return
 	}
 	for _, format := range monitor.skippedFormats {
 		if present, _, _ := isClipboardFormatAvailable.Call(format); present != 0 {
+			closeClipboard.Call()
 			return
 		}
 	}
 	text, ok := readClipboardText()
-	if ok {
-		if result := core.Clean(text, settings); result.Changed {
-			replaceClipboardText(text, result.Text)
-		}
+	closeClipboard.Call()
+	if !ok {
+		return
 	}
+	ctx, cancel := context.WithCancel(context.Background())
+	monitor.cancel = cancel
+	generation := monitor.generation
+	go func(input string, observed uintptr) {
+		result := core.CleanContext(ctx, input, settings)
+		defer cancel()
+		if result.Changed && ctx.Err() == nil {
+			monitor.completedMu.Lock()
+			monitor.completed = append(monitor.completed, clipboardCleanResult{
+				generation: generation,
+				sequence:   observed,
+				input:      input,
+				text:       result.Text,
+			})
+			monitor.completedMu.Unlock()
+			postMessage.Call(window, wmClipboardCleanDone, 0, 0)
+		}
+	}(text, sequence)
+}
+
+func (monitor *clipboardMonitor) finish(window uintptr) {
+	killTimer.Call(window, clipboardFinishTimer)
+	monitor.completedMu.Lock()
+	completed := monitor.completed
+	monitor.completed = nil
+	monitor.completedMu.Unlock()
+	for index, result := range completed {
+		if result.generation != monitor.generation {
+			continue
+		}
+		sequence, _, _ := clipboardSequence.Call()
+		if sequence != result.sequence {
+			continue
+		}
+		if opened, _, _ := openClipboard.Call(window); opened == 0 {
+			monitor.finishRetries++
+			if monitor.finishRetries <= 5 {
+				monitor.completedMu.Lock()
+				monitor.completed = append(monitor.completed, completed[index:]...)
+				monitor.completedMu.Unlock()
+				setTimer.Call(window, clipboardFinishTimer, 30, 0)
+			} else {
+				monitor.finishRetries = 0
+			}
+			return
+		}
+		if current, ok := readClipboardText(); ok && current == result.input {
+			if sequence, _, _ := clipboardSequence.Call(); sequence == result.sequence {
+				replaceClipboardText(current, result.text)
+			}
+		}
+		closeClipboard.Call()
+	}
+	monitor.finishRetries = 0
 }
 
 func readClipboardText() (string, bool) {

@@ -3,17 +3,17 @@ package core
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
-	"unicode"
 )
 
-// These are the editable host lists. Unedited services continue to use siteFor,
-// which also applies its existing path restrictions and exact host matching.
+// The default URL patterns retain the individual aliases recognized by siteFor.
 var defaultHostBases = [siteCount][]string{
 	X:          {"x.com", "www.x.com", "mobile.x.com", "twitter.com", "www.twitter.com", "mobile.twitter.com", "t.co"},
-	Instagram:  {"instagram.com", "www.instagram.com", "m.instagram.com", "instagr.am", "www.instagr.am"},
+	Instagram:  {"instagram.com", "www.instagram.com", "m.instagram.com", "instagr.am", "www.instagr.am", "l.instagram.com"},
 	YouTube:    {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"},
 	Amazon:     {"amazon.co.jp", "amazon.com", "amazon.co.uk", "amazon.de", "amazon.fr", "amazon.it", "amazon.es", "amazon.ca", "amazon.com.au", "amazon.in", "amazon.com.mx", "amazon.com.br", "amazon.nl", "amazon.se", "amazon.pl", "amazon.sg", "amazon.ae", "amazon.sa", "amazon.com.tr", "amazon.com.be", "amazon.ie", "amazon.eg", "amazon.co.za"},
 	Rakuten:    {"rakuten.co.jp", "item.rakuten.co.jp", "search.rakuten.co.jp", "product.rakuten.co.jp", "ranking.rakuten.co.jp"},
@@ -23,6 +23,33 @@ var defaultHostBases = [siteCount][]string{
 }
 
 var defaultHosts = buildDefaultHosts()
+
+var defaultURLPatterns = func() [siteCount]CustomService {
+	var defaults [siteCount]CustomService
+	for i, hosts := range defaultHosts {
+		defaults[i] = CustomService{Host: hosts[0], AdditionalHosts: hosts[1:], ExactHosts: true}
+		for _, host := range hosts {
+			defaults[i].domainRegex = append(defaults[i].domainRegex, compileDomainPattern(host))
+		}
+	}
+	return defaults
+}()
+
+func legacyDefaultHostPattern(host string) string {
+	return `/(?i:^https?://` + regexp.QuoteMeta(host) + `)(?::[0-9]*)?(?:[/?#]|$)/`
+}
+
+// DefaultHostLabel returns the hostname for an exact built-in URL pattern.
+func DefaultHostLabel(site Site, entry string) string {
+	if validDefaultSite(site) {
+		for _, host := range defaultHosts[site] {
+			if entry == legacyDefaultHostPattern(host) {
+				return host
+			}
+		}
+	}
+	return entry
+}
 
 func buildDefaultHosts() [siteCount][]string {
 	var hosts [siteCount][]string
@@ -52,16 +79,23 @@ func (s Settings) DefaultService(site Site) CustomService {
 		return CustomService{}
 	}
 	if overlay := s.defaultService[site]; overlay != nil {
-		return cloneCustomService(*overlay)
+		service := cloneCustomService(*overlay)
+		service.CheckFinalURL = boolPointer(s.ChecksDefaultServiceFinalURL(site))
+		return service
 	}
-	hosts := defaultHosts[site]
-	service := CustomService{
-		Name:            sites[site].label,
-		Host:            hosts[0],
-		AdditionalHosts: slices.Clone(hosts[1:]),
-		RemoveUnknown:   s.RemovesUnknown(site),
-	}
+	service := cloneCustomService(defaultURLPatterns[site])
+	service.Name = sites[site].label
+	service.RemoveUnknown = s.RemovesUnknown(site)
+	service.CheckFinalURL = boolPointer(s.ChecksDefaultServiceFinalURL(site))
 	for _, rule := range sites[site].rules {
+		if rule.ID == utm.ID {
+			service.ParameterRegex = append(service.ParameterRegex, utmRegex)
+			service.regex = append(service.regex, utmPattern)
+			if !s.Removes(site, rule) {
+				service.DisabledParameterRegex = append(service.DisabledParameterRegex, utmRegex)
+			}
+			continue
+		}
 		service.Parameters = append(service.Parameters, rule.ID)
 		if !s.Removes(site, rule) {
 			service.DisabledParameters = append(service.DisabledParameters, rule.ID)
@@ -70,22 +104,55 @@ func (s Settings) DefaultService(site Site) CustomService {
 	return service
 }
 
+func (s Settings) ChecksDefaultServiceFinalURL(site Site) bool {
+	if !s.HasDefaultService(site) {
+		return false
+	}
+	configured := s.checkDefaultFinalURL[site]
+	return configured != nil && *configured
+}
+
+func (s Settings) WithDefaultServiceFinalURLCheck(site Site, enabled bool) (Settings, error) {
+	if !s.HasDefaultService(site) {
+		return s, errors.New("サービスが見つかりません")
+	}
+	next := s
+	next.checkDefaultFinalURL[site] = boolPointer(enabled)
+	if err := next.checkSettingsSize(); err != nil {
+		return s, err
+	}
+	return next, nil
+}
+
 func (s Settings) DefaultServiceParameterDetail(site Site, parameterIndex int) string {
 	if !validDefaultSite(site) || parameterIndex < 0 {
 		return ""
 	}
-	if overlay := s.defaultService[site]; overlay == nil {
+	overlay := s.defaultService[site]
+	if overlay == nil {
 		if parameterIndex < len(sites[site].rules) {
 			return sites[site].rules[parameterIndex].Label
 		}
 		return ""
 	}
-	entries := s.defaultService[site].ParameterEntries()
+	entries := overlay.ParameterEntries()
 	if parameterIndex >= len(entries) {
 		return ""
 	}
+	entry := entries[parameterIndex]
+	if description, exists := overlay.ParameterDescriptions[entry]; exists {
+		return description
+	}
+	return defaultParameterDescription(site, entry)
+}
+
+func defaultParameterDescription(site Site, entry string) string {
 	for _, rule := range sites[site].rules {
-		if entries[parameterIndex] == rule.ID {
+		name := rule.ID
+		if rule.ID == utm.ID {
+			name = "/" + utmRegex + "/"
+		}
+		if name == entry {
 			return rule.Label
 		}
 	}
@@ -95,46 +162,47 @@ func (s Settings) DefaultServiceParameterDetail(site Site, parameterIndex int) s
 // WithDefaultService replaces the editable fields, retaining chip choices for
 // entries whose names remain in the new list.
 func (s Settings) WithDefaultService(site Site, name, hosts, parameters string) (Settings, error) {
+	return s.withDefaultService(site, name, hosts, parameters, false)
+}
+
+// WithDefaultServiceEditor saves parameter entries with optional descriptions.
+func (s Settings) WithDefaultServiceEditor(site Site, name, hosts, parameters string) (Settings, error) {
+	return s.withDefaultService(site, name, hosts, parameters, true)
+}
+
+func (s Settings) withDefaultService(site Site, name, hosts, parameters string, editDescriptions bool) (Settings, error) {
 	if !s.HasDefaultService(site) {
 		return s, errors.New("サービスが見つかりません")
 	}
 	if len(name)+len(hosts)+len(parameters) > MaxSettingsBytes {
 		return s, errors.New("設定ファイルが大きすぎます")
 	}
-	var hostList []string
-	for _, entry := range strings.Fields(hosts) {
-		if strings.Contains(entry, "://") {
-			hostList = append(hostList, entry)
-		} else {
-			hostList = append(hostList, strings.FieldsFunc(entry, parameterSeparator)...)
-		}
-	}
-	if len(hostList) == 0 {
-		return s, invalidCustomHost()
-	}
-	service := CustomService{Name: name, Host: hostList[0], AdditionalHosts: hostList[1:]}
-	for line := range strings.SplitSeq(parameters, "\n") {
-		line = strings.TrimSuffix(line, "\r")
-		if expression, ok := strings.CutPrefix(strings.TrimLeftFunc(line, unicode.IsSpace), regexEntryPrefix); ok {
-			service.ParameterRegex = append(service.ParameterRegex, expression)
-		} else {
-			service.Parameters = append(service.Parameters, strings.FieldsFunc(line, parameterSeparator)...)
-		}
-	}
-	var err error
-	service, err = validateService(service, site)
+	service, err := parseService(name, hosts, parameters, site, editDescriptions)
 	if err != nil {
 		return s, err
 	}
 	previous := s.DefaultService(site)
+	if editDescriptions {
+		for _, entry := range service.ParameterEntries() {
+			if _, exists := service.ParameterDescriptions[entry]; !exists && defaultParameterDescription(site, entry) != "" {
+				service.setParameterDescription(entry, "")
+			}
+		}
+	} else {
+		service.copyParameterDescriptions(previous)
+	}
 	service.RemoveUnknown = previous.RemoveUnknown
 	for _, parameter := range service.Parameters {
-		if slices.Contains(previous.DisabledParameters, parameter) {
+		if slices.Contains(previous.DisabledParameters, parameter) ||
+			slices.Contains(previous.DisabledParameterRegex, regexp.QuoteMeta(parameter)) {
 			service.DisabledParameters = append(service.DisabledParameters, parameter)
 		}
 	}
 	for _, expression := range service.ParameterRegex {
-		if slices.Contains(previous.DisabledParameterRegex, expression) {
+		if slices.Contains(previous.DisabledParameterRegex, expression) ||
+			slices.ContainsFunc(previous.DisabledParameters, func(parameter string) bool {
+				return regexp.QuoteMeta(parameter) == expression
+			}) {
 			service.DisabledParameterRegex = append(service.DisabledParameterRegex, expression)
 		}
 	}
@@ -239,54 +307,56 @@ func (s Settings) WithDefaultServiceRemovedUnknown(site Site, enabled bool) (Set
 func (s Settings) ResetDefaultServices() Settings {
 	s.defaultDeleted = [siteCount]bool{}
 	s.defaultService = [siteCount]*CustomService{}
+	s.checkDefaultFinalURL = [siteCount]*bool{}
 	s.remove = [siteCount]map[string]bool{}
 	s.removeUnknown = [siteCount]bool{}
+	s.removeUnknownSet = [siteCount]bool{}
 	return s
 }
 
 func cloneCustomService(service CustomService) CustomService {
+	if service.CheckFinalURL != nil {
+		check := *service.CheckFinalURL
+		service.CheckFinalURL = &check
+	}
 	service.AdditionalHosts = slices.Clone(service.AdditionalHosts)
 	service.Parameters = slices.Clone(service.Parameters)
 	service.ParameterRegex = slices.Clone(service.ParameterRegex)
+	service.ParameterDescriptions = maps.Clone(service.ParameterDescriptions)
 	service.DisabledParameters = slices.Clone(service.DisabledParameters)
 	service.DisabledParameterRegex = slices.Clone(service.DisabledParameterRegex)
 	return service
 }
 
-func (s Settings) defaultSiteFor(host, path string) (Site, bool) {
+func (s Settings) defaultSiteFor(host, path, input string) (Site, bool) {
+	if host == "l.instagram.com" {
+		for _, service := range s.custom {
+			if slices.Contains(service.HostList(), host) && service.matchesDomain(input) {
+				return siteCount, false
+			}
+		}
+		for index, service := range s.defaultService {
+			if service != nil && !s.defaultDeleted[index] && slices.Contains(service.HostList(), host) && service.matchesDomain(input) {
+				return Site(index), true
+			}
+		}
+	}
 	site, pathOK := siteFor(host, path)
 	if validDefaultSite(site) {
 		if s.defaultDeleted[site] {
-			return siteCount, false
+			return site, false
 		}
-		if overlay := s.defaultService[site]; overlay != nil && !serviceHasHost(*overlay, host) {
-			return siteCount, false
+		if overlay := s.defaultService[site]; overlay != nil {
+			return site, pathOK && (overlay.matchesDomain(input) || overlay.matchesURL(input))
 		}
-		return site, pathOK
+		return site, pathOK && defaultURLPatterns[site].matchesDomain(input)
 	}
 	for i, overlay := range s.defaultService {
-		if overlay != nil && !s.defaultDeleted[i] && serviceHasHost(*overlay, host) {
+		if overlay != nil && !s.defaultDeleted[i] && (overlay.matchesDomain(input) || !overlay.ExactHosts && overlay.matchesLegacyAlias(host, true)) {
 			return Site(i), true
 		}
 	}
 	return siteCount, false
-}
-
-func serviceHasHost(service CustomService, host string) bool {
-	for _, listed := range service.HostList() {
-		if listed == host {
-			return true
-		}
-		// Newly added hosts use the custom-service www/trailing-dot aliases.
-		// Original hosts retain their exact supported variants when edited.
-		if builtInHost(listed) || builtInHost(host) {
-			continue
-		}
-		if customHostKey(listed) == customHostKey(host) {
-			return true
-		}
-	}
-	return false
 }
 
 func builtInHost(host string) bool {
@@ -304,22 +374,16 @@ func (s Settings) shouldRemoveDefault(site Site, host, path, name, rawValue stri
 	if host == "t.co" && (name == "s" || name == "t") {
 		return service.RemoveUnknown
 	}
-	if defaultMatches(service, name, true) {
+	if service.matchesParameterWithState(name, true) {
 		return false
 	}
-	if defaultMatches(service, name, false) {
+	if utm.matchesParameter(name) {
+		return true
+	}
+	if service.matchesParameterWithState(name, false) {
 		return !shortShareOnly
 	}
 	return name != "" && service.RemoveUnknown
-}
-
-func defaultMatches(service CustomService, name string, disabled bool) bool {
-	if service.matchesParameterWithState(name, disabled) {
-		return true
-	}
-	return strings.HasPrefix(strings.ToLower(name), "utm_") &&
-		slices.Contains(service.Parameters, "utm_*") &&
-		slices.Contains(service.DisabledParameters, "utm_*") == disabled
 }
 
 func defaultProtectedParameter(site Site, path, name, rawValue string) bool {
