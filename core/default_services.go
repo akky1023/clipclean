@@ -83,12 +83,18 @@ func (s Settings) DefaultService(site Site) CustomService {
 	service := cloneCustomService(defaultURLPatterns[site])
 	service.Name = sites[site].label
 	service.RemoveUnknown = s.RemovesUnknown(site)
-	service.regex = defaultParameterPatterns[site]
 	for _, rule := range sites[site].rules {
-		expression := rule.expression()
-		service.ParameterRegex = append(service.ParameterRegex, expression)
+		if rule.ID == utm.ID {
+			service.ParameterRegex = append(service.ParameterRegex, utmRegex)
+			service.regex = append(service.regex, utmPattern)
+			if !s.Removes(site, rule) {
+				service.DisabledParameterRegex = append(service.DisabledParameterRegex, utmRegex)
+			}
+			continue
+		}
+		service.Parameters = append(service.Parameters, rule.ID)
 		if !s.Removes(site, rule) {
-			service.DisabledParameterRegex = append(service.DisabledParameterRegex, expression)
+			service.DisabledParameters = append(service.DisabledParameters, rule.ID)
 		}
 	}
 	return service
@@ -109,7 +115,11 @@ func (s Settings) DefaultServiceParameterDetail(site Site, parameterIndex int) s
 		return ""
 	}
 	for _, rule := range sites[site].rules {
-		if entries[parameterIndex] == rule.ID || entries[parameterIndex] == "/"+rule.expression()+"/" {
+		entry := rule.ID
+		if rule.ID == utm.ID {
+			entry = "/" + utmRegex + "/"
+		}
+		if entries[parameterIndex] == entry {
 			return rule.Label
 		}
 	}

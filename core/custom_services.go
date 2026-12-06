@@ -254,6 +254,24 @@ func migrateLegacyParameters(service *CustomService, builtIn bool) {
 	service.Parameters = parameters
 }
 
+// Older versions stored built-in parameter names as quoted regular expressions.
+func normalizeDefaultParameterExpressions(service *CustomService, site Site) {
+	service.ParameterRegex = slices.DeleteFunc(service.ParameterRegex, func(expression string) bool {
+		for _, rule := range sites[site].rules {
+			if rule.ID == utm.ID || expression != regexp.QuoteMeta(rule.ID) {
+				continue
+			}
+			service.Parameters = append(service.Parameters, rule.ID)
+			if slices.Contains(service.DisabledParameterRegex, expression) {
+				service.DisabledParameters = append(service.DisabledParameters, rule.ID)
+				service.DisabledParameterRegex = setDisabled(service.DisabledParameterRegex, expression, false)
+			}
+			return true
+		}
+		return false
+	})
+}
+
 func validateService(service CustomService, allowedSite Site) (CustomService, error) {
 	service.Name = strings.TrimSpace(service.Name)
 	if service.Name == "" || !utf8.ValidString(service.Name) || strings.ContainsFunc(service.Name, unicode.IsControl) {
@@ -295,6 +313,9 @@ func validateService(service CustomService, allowedSite Site) (CustomService, er
 		}
 	}
 	service.Host, service.AdditionalHosts = hosts[0], hosts[1:]
+	if validDefaultSite(allowedSite) {
+		normalizeDefaultParameterExpressions(&service, allowedSite)
+	}
 	if len(service.Parameters) == 0 && len(service.ParameterRegex) == 0 {
 		return CustomService{}, errors.New("削除するパラメータ名または正規表現を入力してください")
 	}

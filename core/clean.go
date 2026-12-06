@@ -187,8 +187,8 @@ func shouldRemove(site Site, host, path, name, rawValue string, settings Setting
 	// On short URLs, only the designated share parameter uses the listed rules.
 	shortShareOnly := host == "maps.app.goo.gl" && name != "g_st" ||
 		site == TikTok && !strings.HasPrefix(path, "/@") && name != "_r"
-	for i, rule := range sites[site].rules {
-		if defaultParameterPatterns[site][i].MatchString(name) {
+	for _, rule := range sites[site].rules {
+		if rule.matchesParameter(name) {
 			// The shortener may point anywhere. X post metadata applies to X URLs only.
 			if host == "t.co" && (name == "s" || name == "t") {
 				break

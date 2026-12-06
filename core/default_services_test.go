@@ -64,15 +64,48 @@ func TestEditedDefaultWildcard(t *testing.T) {
 	}
 }
 
+func TestLegacyDefaultParameterExpressions(t *testing.T) {
+	legacy := Settings{}
+	legacy.defaultService[YouTube] = &CustomService{
+		Name:                   "Video",
+		Host:                   "youtube.com",
+		ParameterRegex:         []string{utmRegex, "si", "t", "campaign_[0-9]+"},
+		DisabledParameterRegex: []string{"t"},
+	}
+	settings, err := DecodeSettings(EncodeSettings(legacy))
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := settings.DefaultService(YouTube)
+	want := []string{"si", "t", "/" + utmRegex + "/", "/campaign_[0-9]+/"}
+	if got := service.ParameterEntries(); !slices.Equal(got, want) || service.ParameterRemoved(1) {
+		t.Fatalf("migrated entries = %q with t enabled=%t", got, service.ParameterRemoved(1))
+	}
+	settings, err = settings.WithDefaultService(YouTube, service.Name, service.Host, strings.Join(want, "\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded := EncodeSettings(settings)
+	settings, err = DecodeSettings(encoded)
+	if err != nil || !bytes.Equal(EncodeSettings(settings), encoded) {
+		t.Fatalf("migrated settings round trip: %v", err)
+	}
+	input := "https://youtube.com/watch?v=1&si=1&t=20&UTM_SOURCE=1&campaign_2=1&si_extra=1"
+	if got := Clean(input, settings).Text; got != "https://youtube.com/watch?v=1&t=20&si_extra=1" {
+		t.Errorf("unexpected result after migration: %s", got)
+	}
+}
+
 func TestDefaultServiceEditDeleteAndReset(t *testing.T) {
+	const timeIndex, shareIndex = 3, 1
 	initial := Settings{EmbeddedURLs: true}
 	var err error
 	initial, err = initial.WithCustomService(-1, "Own", "own.example", "ref")
 	if err != nil {
 		t.Fatal(err)
 	}
-	initial = initial.WithRemoved(YouTube, sites[YouTube].rules[4], true) // t
-	initial = initial.WithRemoved(X, sites[X].rules[2], false)            // s
+	initial = initial.WithRemoved(YouTube, sites[YouTube].rules[timeIndex], true)
+	initial = initial.WithRemoved(X, sites[X].rules[shareIndex], false)
 	legacy := EncodeSettings(initial)
 	decoded, err := DecodeSettings(legacy)
 	if err != nil || !bytes.Equal(EncodeSettings(decoded), legacy) {
@@ -81,10 +114,10 @@ func TestDefaultServiceEditDeleteAndReset(t *testing.T) {
 	if !decoded.HasDefaultService(YouTube) || decoded.DefaultService(YouTube).Name != "YouTube" {
 		t.Fatal("default service is missing")
 	}
-	if !decoded.DefaultService(YouTube).ParameterRemoved(4) {
+	if !decoded.DefaultService(YouTube).ParameterRemoved(timeIndex) {
 		t.Fatal("old chip choice was not retained")
 	}
-	if got := decoded.DefaultServiceParameterDetail(YouTube, 4); got != sites[YouTube].rules[4].Label {
+	if got := decoded.DefaultServiceParameterDetail(YouTube, timeIndex); got != sites[YouTube].rules[timeIndex].Label {
 		t.Fatalf("unexpected detail: %q", got)
 	}
 	edited, err := decoded.WithDefaultService(YouTube, "Video", "youtube.com\nexample.video", "si t\n/custom_.*/\n/track_[0-9]+/")
@@ -141,7 +174,7 @@ func TestDefaultServiceEditDeleteAndReset(t *testing.T) {
 		t.Fatalf("deletion marker did not survive JSON: %v", err)
 	}
 	reset := deleted.ResetDefaultServices()
-	if !reset.HasDefaultService(YouTube) || reset.DefaultService(YouTube).Name != "YouTube" || reset.DefaultService(YouTube).ParameterRemoved(4) || reset.DefaultService(X).ParameterRemoved(2) == false {
+	if !reset.HasDefaultService(YouTube) || reset.DefaultService(YouTube).Name != "YouTube" || reset.DefaultService(YouTube).ParameterRemoved(timeIndex) || !reset.DefaultService(X).ParameterRemoved(shareIndex) {
 		t.Fatal("defaults and chip choices were not restored")
 	}
 	if !reset.EmbeddedURLs || reset.CustomServiceCount() != 1 || reset.CustomService(0).Name != "Own" {
@@ -190,10 +223,15 @@ func TestFreshDefaultServicePatternsRoundTrip(t *testing.T) {
 			t.Fatalf("%s has %d displayed parameter entries, want %d", sites[site].label, len(entries), len(sites[site].rules))
 		}
 		for index, entry := range entries {
-			if len(entry) < 3 || entry[0] != '/' || entry[len(entry)-1] != '/' {
-				t.Errorf("%s parameter entry %d is not a delimited regular expression: %q", sites[site].label, index, entry)
+			rule := sites[site].rules[index]
+			want := rule.ID
+			if rule.ID == "utm_*" {
+				want = "/" + utmRegex + "/"
 			}
-			if fresh.ParameterRemoved(index) != sites[site].rules[index].RemoveByDefault {
+			if entry != want || initial.DefaultServiceParameterDetail(site, index) != rule.Label {
+				t.Errorf("%s parameter entry %d = %q, want %q and its rule description", sites[site].label, index, entry, want)
+			}
+			if fresh.ParameterRemoved(index) != rule.RemoveByDefault {
 				t.Errorf("%s parameter entry %d changed its enabled state", sites[site].label, index)
 			}
 		}
@@ -246,8 +284,8 @@ func TestFreshDefaultServicePatternsRoundTrip(t *testing.T) {
 func TestDefaultServiceHostConflictsAndPristineToggles(t *testing.T) {
 	settings := Settings{}
 	var err error
-	settings, err = settings.WithDefaultServiceParameterRemoved(X, 2, false)
-	if err != nil || settings.Removes(X, sites[X].rules[2]) || settings.defaultService[X] != nil {
+	settings, err = settings.WithDefaultServiceParameterRemoved(X, 1, false)
+	if err != nil || settings.Removes(X, sites[X].rules[1]) || settings.defaultService[X] != nil {
 		t.Fatalf("pristine chip toggle created an overlay: %v", err)
 	}
 	settings, err = settings.WithDefaultServiceRemovedUnknown(X, true)
@@ -314,7 +352,7 @@ func TestEditedDefaultHostAliasesStayExact(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	unknown, err = unknown.WithDefaultServiceParameterRemoved(X, 2, false) // s
+	unknown, err = unknown.WithDefaultServiceParameterRemoved(X, 1, false) // s
 	if err != nil {
 		t.Fatal(err)
 	}
