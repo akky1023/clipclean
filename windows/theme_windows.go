@@ -157,7 +157,7 @@ func paintDarkBackground(dc uintptr, bounds *rect) {
 	}
 }
 
-func (app *application) drawPreferencesButton(address uintptr) {
+func (app *application) drawDarkPushButton(address uintptr) {
 	var item siteListDrawItem
 	readDrawItem.Call(uintptr(unsafe.Pointer(&item)), address, unsafe.Sizeof(item))
 	saved, _, _ := saveDC.Call(item.dc)
@@ -198,7 +198,7 @@ func (app *application) drawPreferencesButton(address uintptr) {
 	selectGDIFont.Call(item.dc, font)
 	setTextColor.Call(item.dc, ink)
 	setBkMode.Call(item.dc, 1) // TRANSPARENT
-	drawText.Call(item.dc, uintptr(unsafe.Pointer(wide("設定"))), ^uintptr(0),
+	drawText.Call(item.dc, uintptr(unsafe.Pointer(wide(windowText(item.window)))), ^uintptr(0),
 		uintptr(unsafe.Pointer(&bounds)), 0x0825) // DT_NOPREFIX | DT_SINGLELINE | DT_VCENTER | DT_CENTER
 	if item.state&(focused|noFocusRect) == focused {
 		inset := int32(app.ui.scale(4))

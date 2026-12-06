@@ -95,6 +95,7 @@ type settingsUI struct {
 	fontBox, sizeBox               uintptr
 	dropdowns                      [2]dropdownState
 	controls                       []settingsControl
+	pushButtons                    map[int]uintptr
 	site                           core.Site
 	customIndex                    int
 	editingService                 bool
@@ -164,6 +165,12 @@ func (app *application) control(class, label string, style uintptr, id int, x, y
 	child, _, _ := createWindow.Call(0, uintptr(unsafe.Pointer(wide(class))), uintptr(unsafe.Pointer(wide(label))),
 		0x40000000|style, ui.scale(x), ui.vertical(y), ui.scale(width), ui.vertical(height), app.window, uintptr(id), app.instance, 0) // WS_CHILD
 	ui.controls = append(ui.controls, settingsControl{child, x, y, width, height, heading})
+	if class == "BUTTON" && style == push && child != 0 {
+		if ui.pushButtons == nil {
+			ui.pushButtons = make(map[int]uintptr)
+		}
+		ui.pushButtons[id] = child
+	}
 	return child
 }
 
@@ -287,7 +294,9 @@ func (app *application) setDarkMode(dark bool) {
 	if dark {
 		buttonStyle = ownerDraw
 	}
-	sendMessage.Call(ui.preferencesButton, bmSetStyle, buttonStyle, 0)
+	for _, button := range ui.pushButtons {
+		sendMessage.Call(button, bmSetStyle, buttonStyle, 0)
+	}
 	controls := make([]uintptr, 0, len(ui.controls))
 	for _, control := range ui.controls {
 		controls = append(controls, control.handle)

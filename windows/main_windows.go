@@ -327,8 +327,8 @@ func windowProc(window uintptr, msg uint32, wparam, lparam uintptr) uintptr {
 			app.settingsCommand(int(wparam&0xffff), int(wparam>>16), lparam)
 			return 0
 		case wmDrawItem:
-			if wparam == idPreferences && lparam != 0 {
-				app.drawPreferencesButton(lparam)
+			if app.ui.dark && app.ui.pushButtons[int(wparam)] != 0 && lparam != 0 {
+				app.drawDarkPushButton(lparam)
 				return 1
 			}
 			if wparam == idSiteSelector && lparam != 0 {
