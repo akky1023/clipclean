@@ -3,6 +3,7 @@
 クリップボードに入ったURLのパラメータを削除してM○taのストーキングを振り切ろう！
 
 正式対応: X、Instagram、YouTube、Amazon、楽天市場、TikTok、Google マップ、Facebook
+
 短縮URLにパラメータが組み込まれてるタイプもどうにか対応できます (が，HTTPS通信するので一応注意してください．詳細は後述) ．
 
 ## Windows
