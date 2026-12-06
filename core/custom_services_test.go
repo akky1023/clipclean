@@ -28,12 +28,12 @@ func TestCleanCustomService(t *testing.T) {
 		{"https://youtube.com/watch?v=123&si=1", "https://youtube.com/watch?v=123", true},
 	} {
 		want := Result{test.want, test.supported, test.input != test.want}
-		if got := Clean(test.input, settings); got != want {
+		if got := cleanWithoutRedirectCheck(test.input, settings); got != want {
 			t.Errorf("Clean(%q) = %+v, want %+v", test.input, got, want)
 		}
 	}
 	settings.EmbeddedURLs = true
-	if got := Clean("こちら https://example.com/?ref=1 です。", settings); got != (Result{"こちら https://example.com/ です。", true, true}) {
+	if got := cleanWithoutRedirectCheck("こちら https://example.com/?ref=1 です。", settings); got != (Result{"こちら https://example.com/ です。", true, true}) {
 		t.Errorf("Clean with embedded URLs = %+v", got)
 	}
 }
@@ -116,7 +116,7 @@ func TestCustomServiceWithMultipleHostsAndRegex(t *testing.T) {
 		{"https://sho.rt.example.com/?ref=1", "https://sho.rt.example.com/?ref=1", false},
 	} {
 		want := Result{test.want, test.supported, test.input != test.want}
-		if got := Clean(test.input, edited); got != want {
+		if got := cleanWithoutRedirectCheck(test.input, edited); got != want {
 			t.Errorf("Clean(%q) = %+v, want %+v", test.input, got, want)
 		}
 	}
@@ -177,7 +177,7 @@ func TestRemoveUnknownPerCustomService(t *testing.T) {
 		{"https://example.org/?ref=1&unknown=2", "https://example.org/?unknown=2"},
 		{"https://x.com/user/status/1?unknown=2", "https://x.com/user/status/1?unknown=2"},
 	} {
-		if got := Clean(test.input, imported).Text; got != test.want {
+		if got := cleanWithoutRedirectCheck(test.input, imported).Text; got != test.want {
 			t.Errorf("Clean(%q) = %q, want %q", test.input, got, test.want)
 		}
 	}
@@ -207,7 +207,7 @@ func TestCustomServiceParameterRemovalState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := Clean("https://example.com/?ref=1&utm_source=2&track_12=3&other=4", settings).Text; got != "https://example.com/?ref=1&utm_source=2&track_12=3" {
+	if got := cleanWithoutRedirectCheck("https://example.com/?ref=1&utm_source=2&track_12=3&other=4", settings).Text; got != "https://example.com/?ref=1&utm_source=2&track_12=3" {
 		t.Fatalf("disabled entries should be retained with RemoveUnknown: %s", got)
 	}
 	encoded := EncodeSettings(settings)
@@ -233,7 +233,7 @@ func TestCustomServiceParameterRemovalState(t *testing.T) {
 	if updated.CustomService(0).ParameterRemoved(0) || !updated.CustomService(0).ParameterRemoved(1) || updated.CustomService(0).ParameterRemoved(2) {
 		t.Fatal("editor did not preserve retained state or default new entries to removal")
 	}
-	if got := Clean("https://example.com/?ref=1&source=2&track_12=3", decoded).Text; got != "https://example.com/?ref=1&track_12=3" {
+	if got := cleanWithoutRedirectCheck("https://example.com/?ref=1&source=2&track_12=3", decoded).Text; got != "https://example.com/?ref=1&track_12=3" {
 		t.Fatalf("editing modified prior settings snapshot: %s", got)
 	}
 	updated, err = updated.WithCustomServiceParameterRemoved(0, 0, true)
@@ -262,7 +262,7 @@ func TestDisabledCustomRuleWinsOverOverlappingRule(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := Clean("https://example.com/?ref=1&track=2&other=3", settings).Text; got != "https://example.com/?ref=1&other=3" {
+	if got := cleanWithoutRedirectCheck("https://example.com/?ref=1&track=2&other=3", settings).Text; got != "https://example.com/?ref=1&other=3" {
 		t.Fatalf("disabled exact rule should keep ref despite overlapping regex: %s", got)
 	}
 }
@@ -303,7 +303,7 @@ short.example`, "ref\n/utm_.*/")
 		{"https://video.example/watch?v=1&si=2", "https://video.example/watch?v=1", true},
 	} {
 		want := Result{test.want, test.supported, test.input != test.want}
-		if got := Clean(test.input, settings); got != want {
+		if got := cleanWithoutRedirectCheck(test.input, settings); got != want {
 			t.Errorf("Clean(%q) = %+v, want %+v", test.input, got, want)
 		}
 	}
@@ -335,7 +335,7 @@ func TestDomainURLPatterns(t *testing.T) {
 		{"https://a.example.net.evil.test?ref=1", "https://a.example.net.evil.test?ref=1"},
 		{"https://a_b.example.net?ref=1", "https://a_b.example.net?ref=1"},
 	} {
-		if got := Clean(test.input, settings); got.Text != test.want || got.Supported != (test.input != test.want) {
+		if got := cleanWithoutRedirectCheck(test.input, settings); got.Text != test.want || got.Supported != (test.input != test.want) {
 			t.Errorf("Clean(%q) = %+v, want %q", test.input, got, test.want)
 		}
 	}
@@ -368,7 +368,7 @@ func TestLegacyPrefixMigration(t *testing.T) {
 		t.Fatalf("unexpected migrated settings: %+v", service)
 	}
 	input := "https://example.com/?with.dot_a=1&keep_a=2&track_12=3"
-	if got := Clean(input, settings).Text; got != "https://example.com/?keep_a=2" {
+	if got := cleanWithoutRedirectCheck(input, settings).Text; got != "https://example.com/?keep_a=2" {
 		t.Errorf("legacy enablement was lost: %s", got)
 	}
 	settings, err = settings.WithCustomServiceRemovedUnknown(0, false)
@@ -376,10 +376,10 @@ func TestLegacyPrefixMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	input = "https://example.com/?with.dot_a=1&withXdot_a=2&track_12=3"
-	if got := Clean(input, settings).Text; got != "https://example.com/?withXdot_a=2" {
+	if got := cleanWithoutRedirectCheck(input, settings).Text; got != "https://example.com/?withXdot_a=2" {
 		t.Errorf("legacy prefix changed meaning: %s", got)
 	}
-	if got := Clean("https://x.com/?UTM_Source=1", settings).Text; got != "https://x.com/" {
+	if got := cleanWithoutRedirectCheck("https://x.com/?UTM_Source=1", settings).Text; got != "https://x.com/" {
 		t.Errorf("legacy built-in prefix lost case-insensitive matching: %s", got)
 	}
 }

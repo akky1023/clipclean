@@ -16,7 +16,7 @@ const (
 	chipMinWidth    = 52
 	chipScrollWidth = 18
 	chipAreaWidth   = rulesWidth - chipScrollWidth - chipGap
-	chipTop         = 112
+	chipTop         = 146
 	chipMaxRows     = 6
 
 	wmVScroll    = 0x0115

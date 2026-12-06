@@ -12,12 +12,14 @@ const MaxSettingsBytes = 64 * 1024
 
 // Settings holds URL cleaning preferences. Its zero value uses the defaults.
 type Settings struct {
-	EmbeddedURLs   bool
-	removeUnknown  [siteCount]bool
-	remove         [siteCount]map[string]bool
-	custom         []CustomService
-	defaultService [siteCount]*CustomService
-	defaultDeleted [siteCount]bool
+	EmbeddedURLs         bool
+	removeUnknown        [siteCount]bool
+	removeUnknownSet     [siteCount]bool
+	checkDefaultFinalURL [siteCount]*bool
+	remove               [siteCount]map[string]bool
+	custom               []CustomService
+	defaultService       [siteCount]*CustomService
+	defaultDeleted       [siteCount]bool
 }
 
 func (s Settings) Removes(site Site, rule Rule) bool {
@@ -28,6 +30,9 @@ func (s Settings) Removes(site Site, rule Rule) bool {
 }
 
 func (s Settings) RemovesUnknown(site Site) bool {
+	if site == Instagram && !s.removeUnknownSet[site] {
+		return true
+	}
 	return site.AllowsRemovingUnknown() && s.removeUnknown[site]
 }
 
@@ -43,6 +48,7 @@ func (s Settings) WithRemoved(site Site, rule Rule, enabled bool) Settings {
 
 func (s Settings) WithRemovedUnknown(site Site, enabled bool) Settings {
 	s.removeUnknown[site] = site.AllowsRemovingUnknown() && enabled
+	s.removeUnknownSet[site] = true
 	return s
 }
 
@@ -54,10 +60,12 @@ type settingsFile struct {
 }
 
 type siteOptions struct {
-	RemoveUnknown bool            `json:"removeUnknown"`
-	Remove        map[string]bool `json:"remove"`
-	Service       *CustomService  `json:"service,omitempty"`
-	Deleted       bool            `json:"deleted,omitempty"`
+	RemoveUnknown    bool            `json:"removeUnknown"`
+	RemoveUnknownSet bool            `json:"removeUnknownSet,omitempty"`
+	CheckFinalURL    *bool           `json:"checkFinalUrl,omitempty"`
+	Remove           map[string]bool `json:"remove"`
+	Service          *CustomService  `json:"service,omitempty"`
+	Deleted          bool            `json:"deleted,omitempty"`
 }
 
 func EncodeSettings(s Settings) []byte {
@@ -68,10 +76,12 @@ func EncodeSettings(s Settings) []byte {
 			rules[rule.ID] = s.Removes(Site(index), rule)
 		}
 		file.Sites[site.id] = siteOptions{
-			RemoveUnknown: s.RemovesUnknown(Site(index)),
-			Remove:        rules,
-			Service:       s.defaultService[index],
-			Deleted:       s.defaultDeleted[index],
+			RemoveUnknown:    s.RemovesUnknown(Site(index)),
+			RemoveUnknownSet: s.removeUnknownSet[index],
+			CheckFinalURL:    s.checkDefaultFinalURL[index],
+			Remove:           rules,
+			Service:          s.defaultService[index],
+			Deleted:          s.defaultDeleted[index],
 		}
 	}
 	data, _ := json.MarshalIndent(file, "", "  ") // Only maps, strings, booleans and integers.
@@ -138,7 +148,20 @@ func DecodeSettings(data []byte) (Settings, error) {
 		if err != nil {
 			return Settings{}, err
 		}
-		s = s.WithRemovedUnknown(Site(i), removeUnknown)
+		if _, present := entry["removeUnknownSet"]; present {
+			set, err := readBool(entry, "removeUnknownSet")
+			if err != nil {
+				return Settings{}, err
+			}
+			s.removeUnknownSet[i] = set
+		} else if Site(i) == Instagram && !removeUnknown {
+			// Version 1 wrote false even when the user never changed this option.
+			// Migrate the unedited Instagram default to its new behavior.
+			if _, editedService := entry["service"]; !editedService {
+				removeUnknown = true
+			}
+		}
+		s.removeUnknown[i] = removeUnknown
 		rules, err := decodeObject(entry["remove"], "remove")
 		if err != nil {
 			return Settings{}, err
@@ -158,6 +181,13 @@ func DecodeSettings(data []byte) (Settings, error) {
 			if err != nil {
 				return Settings{}, err
 			}
+		}
+		if raw, present := entry["checkFinalUrl"]; present {
+			var check bool
+			if err := json.Unmarshal(raw, &check); err != nil {
+				return Settings{}, invalidField("checkFinalUrl")
+			}
+			s.checkDefaultFinalURL[i] = &check
 		}
 		if raw, present := entry["service"]; present {
 			var service CustomService

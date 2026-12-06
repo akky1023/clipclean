@@ -22,10 +22,17 @@ type CustomService struct {
 	DisabledParameters     []string          `json:"disabledParameters,omitempty"`
 	DisabledParameterRegex []string          `json:"disabledParameterRegex,omitempty"`
 	RemoveUnknown          bool              `json:"removeUnknown,omitempty"`
+	CheckFinalURL          *bool             `json:"checkFinalUrl,omitempty"`
 	ExactHosts             bool              `json:"exactHosts,omitempty"` // Older settings used implicit www and trailing-dot aliases.
 	regex                  []*regexp.Regexp
 	domainRegex            []*regexp.Regexp
 	urlRegex               []*regexp.Regexp
+}
+
+// ChecksFinalURL reports whether this service resolves redirects before cleaning.
+// Missing values in older settings retain the default enabled behavior.
+func (s CustomService) ChecksFinalURL() bool {
+	return s.CheckFinalURL == nil || *s.CheckFinalURL
 }
 
 var hostLabel = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
@@ -50,6 +57,27 @@ func (s CustomService) ParameterRemoved(index int) bool {
 }
 
 func (s Settings) CustomServiceCount() int { return len(s.custom) }
+
+func (s Settings) ChecksCustomServiceFinalURL(index int) bool {
+	return s.custom[index].ChecksFinalURL()
+}
+
+func (s Settings) WithCustomServiceFinalURLCheck(index int, enabled bool) (Settings, error) {
+	if index < 0 || index >= len(s.custom) {
+		return s, errors.New("サービスが見つかりません")
+	}
+	next := s
+	next.custom = slices.Clone(s.custom)
+	service := cloneCustomService(s.custom[index])
+	service.CheckFinalURL = boolPointer(enabled)
+	next.custom[index] = service
+	if err := next.checkSettingsSize(); err != nil {
+		return s, err
+	}
+	return next, nil
+}
+
+func boolPointer(value bool) *bool { return &value }
 
 func (s Settings) CustomServiceParameterRemoved(index, parameterIndex int) bool {
 	return s.custom[index].ParameterRemoved(parameterIndex)
@@ -109,6 +137,8 @@ func (s Settings) withCustomService(index int, name, hosts, parameters string, e
 			service.copyParameterDescriptions(previous)
 		}
 		service.RemoveUnknown = previous.RemoveUnknown
+		if service.CheckFinalURL == nil {
+		}
 		for _, parameter := range service.Parameters {
 			if slices.Contains(previous.DisabledParameters, parameter) {
 				service.DisabledParameters = append(service.DisabledParameters, parameter)

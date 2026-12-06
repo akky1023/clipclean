@@ -61,6 +61,7 @@ const (
 	idChipScroll    = 220
 	idHostsSummary  = 221
 	firstChip       = 222
+	idFinalURLCheck = 900
 	wmStartupDone   = 0x8002
 	wmDropdownDone  = 0x8003
 )
@@ -109,6 +110,7 @@ type settingsUI struct {
 	serviceParameters              uintptr
 	noServices                     uintptr
 	serviceTitle, serviceHostsText uintptr
+	finalURLCheck                  uintptr
 	chips                          chipPanel
 	note                           uintptr
 	embedded, login                uintptr
@@ -201,7 +203,7 @@ func (app *application) buildRulesPage() {
 	app.buildSiteList()
 	app.buildServiceControls()
 	ui.note = app.control("STATIC", "動画IDとプレイリスト自体のIDは常に保持", 0, 0,
-		rulesLeft, 326, rulesWidth, 23, false)
+		rulesLeft, 356, rulesWidth, 23, false)
 	app.buildChipPanel()
 }
 
@@ -562,6 +564,7 @@ func (app *application) saveSettings(next core.Settings) error {
 	if err := writeSettings(app.settingsFile, next); err != nil {
 		return err
 	}
+	app.monitor.cancelPending(app.window)
 	app.settings = next
 	return nil
 }

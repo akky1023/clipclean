@@ -29,11 +29,14 @@ func (app *application) buildServiceControls() {
 
 	ui.serviceTitle = app.control("STATIC", "", staticEllipsis, 0, rulesLeft, 24, 288, 28, true)
 	ui.serviceHostsText = app.control("STATIC", "", 0x000d, idHostsSummary, rulesLeft, 81, rulesWidth, 24, false) // SS_OWNERDRAW
+	ui.finalURLCheck = app.control("BUTTON", "削除前に最終遷移先を確認する", checkbox, idFinalURLCheck,
+		rulesLeft, 108, rulesWidth, 28, false)
 	ui.serviceView = []uintptr{
 		edit, drop,
 		ui.serviceTitle,
 		app.control("STATIC", "対象のホスト", 0, 0, rulesLeft, 58, rulesWidth, 24, true),
 		ui.serviceHostsText,
+		ui.finalURLCheck,
 	}
 
 	const editorWidth = serviceEditorWidth - rulesLeft - pageMargin
@@ -119,6 +122,7 @@ func (app *application) showSelectedService() {
 		setText.Call(ui.serviceTitle, uintptr(unsafe.Pointer(wide(service.Name))))
 		host, suffix := serviceHostSummary(ui.site, service)
 		setText.Call(ui.serviceHostsText, uintptr(unsafe.Pointer(wide(host+suffix))))
+		check(ui.finalURLCheck, service.ChecksFinalURL())
 	}
 	showWindow.Call(ui.note, 5*boolArg(selected && ui.site == core.YouTube && ui.showsChips()))
 	app.showServiceControls(selected)
@@ -240,6 +244,25 @@ func (app *application) serviceCommand(id int) bool {
 		app.beginServiceEdit(false)
 	case idCancelEdit:
 		app.finishServiceEdit()
+	case idFinalURLCheck:
+		selected, exists := app.selectedService()
+		if !exists {
+			return true
+		}
+		var next core.Settings
+		var err error
+		if ui.site == noDefaultSite {
+			next, err = app.settings.WithCustomServiceFinalURLCheck(ui.customIndex, finalURLCheckEnabled(ui))
+		} else {
+			next, err = app.settings.WithDefaultServiceFinalURLCheck(ui.site, finalURLCheckEnabled(ui))
+		}
+		if err == nil {
+			err = app.saveSettings(next)
+		}
+		if err != nil {
+			check(ui.finalURLCheck, selected.ChecksFinalURL())
+			errorBox(app.window, "サービス設定を保存できませんでした。", err)
+		}
 	case idRegexHelp:
 		app.showRegexHelp(true)
 	case idRegexHelpBack:
@@ -304,6 +327,11 @@ func (app *application) serviceCommand(id int) bool {
 		return false
 	}
 	return true
+}
+
+func finalURLCheckEnabled(ui *settingsUI) bool {
+	checked, _, _ := sendMessage.Call(ui.finalURLCheck, 0x00f0, 0, 0) // BM_GETCHECK
+	return checked == 1
 }
 
 func (app *application) resetDefaultServices() {

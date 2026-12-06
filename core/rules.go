@@ -52,6 +52,9 @@ var (
 			fbclid,
 			{"igsh", "共有情報（igsh）", true},
 			{"igshid", "共有情報（igshid）", true},
+			{"img_index", "画像の表示位置（img_index）", false},
+			{"hl", "表示言語（hl）", false},
+			{"next", "遷移先（next）", false},
 			utm,
 		}},
 		{"youtube", "YouTube", []Rule{

@@ -180,12 +180,22 @@ public final class MainActivity extends Activity {
         }
         int customIndex = customServiceIndex(site);
         int defaultID = defaultServiceID(site);
+        if (customIndex >= 0) {
+            addHostsPreview(content, settings.customServiceHosts(customIndex));
+            addRedirectCheckSwitch(content, settings.customServiceChecksRedirect(customIndex),
+                    (current, checked) -> current.withCustomServiceChecksRedirect(customIndex, checked));
+        } else if (defaultID >= 0) {
+            addHostsPreview(content, settings.defaultServiceHosts(defaultID));
+            addRedirectCheckSwitch(content, settings.defaultServiceChecksRedirect(defaultID),
+                    (current, checked) -> current.withDefaultServiceChecksRedirect(defaultID, checked));
+        } else {
+            return;
+        }
         boolean removesUnknown;
         Toggle toggleUnknown;
         FlowLayout removeGroup = chipGroup(content, R.string.remove_parameters);
         FlowLayout keepGroup = chipGroup(content, R.string.keep_parameters);
         if (customIndex >= 0) {
-            addHostsPreview(content, settings.customServiceHosts(customIndex));
             String[] entries = parameterEntries(settings.customServiceParameterEntries(customIndex));
             for (int j = 0; j < entries.length; j++) {
                 int parameter = j;
@@ -198,7 +208,6 @@ public final class MainActivity extends Activity {
             removesUnknown = settings.customServiceRemovesUnknown(customIndex);
             toggleUnknown = (current, checked) -> current.withCustomServiceRemovedUnknown(customIndex, checked);
         } else if (defaultID >= 0) {
-            addHostsPreview(content, settings.defaultServiceHosts(defaultID));
             String[] entries = parameterEntries(settings.defaultServiceParameterEntries(defaultID));
             for (int j = 0; j < entries.length; j++) {
                 int parameter = j;
@@ -412,6 +421,10 @@ public final class MainActivity extends Activity {
         });
         parent.addView(row, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
+    private void addRedirectCheckSwitch(LinearLayout parent, boolean selected, Toggle toggle) {
+        addSwitch(parent, "削除前に最終遷移先を確認する", selected, toggle);
     }
 
     private TextView heading(String text, int size) {

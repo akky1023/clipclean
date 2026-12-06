@@ -281,9 +281,7 @@ func (app *application) trayMenu() {
 		app.showWindowPage(true)
 	case idPause:
 		app.paused = !app.paused
-		if !app.paused {
-			app.monitor.ignoreCurrent(app.window)
-		}
+		app.monitor.ignoreCurrent(app.window)
 		app.updateTip()
 		notifyIcon.Call(1, uintptr(unsafe.Pointer(&app.tray))) // NIM_MODIFY
 	case idQuit:
@@ -381,10 +379,16 @@ func windowProc(window uintptr, msg uint32, wparam, lparam uintptr) uintptr {
 		case wmClipboardUpdate:
 			app.monitor.update(window, true, app.paused, app.settings)
 			return 0
+		case wmClipboardCleanDone:
+			app.monitor.finish(window)
+			return 0
 		case wmTimer:
 			switch wparam {
 			case clipboardTimer:
 				app.monitor.update(window, false, app.paused, app.settings)
+				return 0
+			case clipboardFinishTimer:
+				app.monitor.finish(window)
 				return 0
 			case chipAnimationTimer:
 				app.advanceChipAnimation()

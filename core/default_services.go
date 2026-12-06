@@ -13,7 +13,7 @@ import (
 // The default URL patterns retain the individual aliases recognized by siteFor.
 var defaultHostBases = [siteCount][]string{
 	X:          {"x.com", "www.x.com", "mobile.x.com", "twitter.com", "www.twitter.com", "mobile.twitter.com", "t.co"},
-	Instagram:  {"instagram.com", "www.instagram.com", "m.instagram.com", "instagr.am", "www.instagr.am"},
+	Instagram:  {"instagram.com", "www.instagram.com", "m.instagram.com", "instagr.am", "www.instagr.am", "l.instagram.com"},
 	YouTube:    {"youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be"},
 	Amazon:     {"amazon.co.jp", "amazon.com", "amazon.co.uk", "amazon.de", "amazon.fr", "amazon.it", "amazon.es", "amazon.ca", "amazon.com.au", "amazon.in", "amazon.com.mx", "amazon.com.br", "amazon.nl", "amazon.se", "amazon.pl", "amazon.sg", "amazon.ae", "amazon.sa", "amazon.com.tr", "amazon.com.be", "amazon.ie", "amazon.eg", "amazon.co.za"},
 	Rakuten:    {"rakuten.co.jp", "item.rakuten.co.jp", "search.rakuten.co.jp", "product.rakuten.co.jp", "ranking.rakuten.co.jp"},
@@ -79,11 +79,14 @@ func (s Settings) DefaultService(site Site) CustomService {
 		return CustomService{}
 	}
 	if overlay := s.defaultService[site]; overlay != nil {
-		return cloneCustomService(*overlay)
+		service := cloneCustomService(*overlay)
+		service.CheckFinalURL = boolPointer(s.ChecksDefaultServiceFinalURL(site))
+		return service
 	}
 	service := cloneCustomService(defaultURLPatterns[site])
 	service.Name = sites[site].label
 	service.RemoveUnknown = s.RemovesUnknown(site)
+	service.CheckFinalURL = boolPointer(s.ChecksDefaultServiceFinalURL(site))
 	for _, rule := range sites[site].rules {
 		if rule.ID == utm.ID {
 			service.ParameterRegex = append(service.ParameterRegex, utmRegex)
@@ -99,6 +102,28 @@ func (s Settings) DefaultService(site Site) CustomService {
 		}
 	}
 	return service
+}
+
+func (s Settings) ChecksDefaultServiceFinalURL(site Site) bool {
+	if !s.HasDefaultService(site) {
+		return false
+	}
+	if configured := s.checkDefaultFinalURL[site]; configured != nil {
+		return *configured
+	}
+	return true
+}
+
+func (s Settings) WithDefaultServiceFinalURLCheck(site Site, enabled bool) (Settings, error) {
+	if !s.HasDefaultService(site) {
+		return s, errors.New("サービスが見つかりません")
+	}
+	next := s
+	next.checkDefaultFinalURL[site] = boolPointer(enabled)
+	if err := next.checkSettingsSize(); err != nil {
+		return s, err
+	}
+	return next, nil
 }
 
 func (s Settings) DefaultServiceParameterDetail(site Site, parameterIndex int) string {
@@ -284,12 +309,18 @@ func (s Settings) WithDefaultServiceRemovedUnknown(site Site, enabled bool) (Set
 func (s Settings) ResetDefaultServices() Settings {
 	s.defaultDeleted = [siteCount]bool{}
 	s.defaultService = [siteCount]*CustomService{}
+	s.checkDefaultFinalURL = [siteCount]*bool{}
 	s.remove = [siteCount]map[string]bool{}
 	s.removeUnknown = [siteCount]bool{}
+	s.removeUnknownSet = [siteCount]bool{}
 	return s
 }
 
 func cloneCustomService(service CustomService) CustomService {
+	if service.CheckFinalURL != nil {
+		check := *service.CheckFinalURL
+		service.CheckFinalURL = &check
+	}
 	service.AdditionalHosts = slices.Clone(service.AdditionalHosts)
 	service.Parameters = slices.Clone(service.Parameters)
 	service.ParameterRegex = slices.Clone(service.ParameterRegex)
@@ -300,6 +331,18 @@ func cloneCustomService(service CustomService) CustomService {
 }
 
 func (s Settings) defaultSiteFor(host, path, input string) (Site, bool) {
+	if host == "l.instagram.com" {
+		for _, service := range s.custom {
+			if slices.Contains(service.HostList(), host) && service.matchesDomain(input) {
+				return siteCount, false
+			}
+		}
+		for index, service := range s.defaultService {
+			if service != nil && !s.defaultDeleted[index] && slices.Contains(service.HostList(), host) && service.matchesDomain(input) {
+				return Site(index), true
+			}
+		}
+	}
 	site, pathOK := siteFor(host, path)
 	if validDefaultSite(site) {
 		if s.defaultDeleted[site] {

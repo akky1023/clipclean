@@ -32,7 +32,7 @@ func TestCustomServiceParameterDescriptions(t *testing.T) {
 	if !maps.Equal(plainEdit.CustomService(0).ParameterDescriptions, wantDescriptions) {
 		t.Fatal("editing through the plain entry point discarded descriptions")
 	}
-	if got := Clean("https://example.com/?ref=1&utm_medium=2&other=3", plainEdit).Text; got != "https://example.com/?other=3" {
+	if got := cleanWithoutRedirectCheck("https://example.com/?ref=1&utm_medium=2&other=3", plainEdit).Text; got != "https://example.com/?other=3" {
 		t.Errorf("descriptions affected matching: %q", got)
 	}
 }

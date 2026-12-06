@@ -15,7 +15,8 @@ public final class ShareActivity extends Activity {
         if (Intent.ACTION_SEND.equals(intent.getAction()) && "text/plain".equals(intent.getType())) {
             CharSequence text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
             if (text == null) text = ClipboardActions.plainText(intent.getClipData());
-            ClipboardActions.copySharedText(this, text, new LocalSettings(this).load());
+            ClipboardActions.copySharedText(this, text, new LocalSettings(this).load(), this::finish);
+            return;
         }
         finish();
     }
