@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.0](https://github.com/akky1023/clipclean/compare/v1.0.0...v1.1.0) (2026-12-06)
+
+
+### Features
+
+* add common parameter settings ([f0877eb](https://github.com/akky1023/clipclean/commit/f0877ebc47f4cb34a1fc1e809318b933e768a363))
+
 ## [1.0.0](https://github.com/akky1023/clipclean/compare/v0.2.0...v1.0.0) (2026-12-06)
 
 
