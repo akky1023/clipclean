@@ -6,6 +6,7 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+	"net.neomenia/clipclean/core"
 )
 
 const (
@@ -143,7 +144,6 @@ func (ui *settingsUI) showsChips() bool {
 }
 
 func (app *application) settingsChips() []parameterChip {
-	ui := &app.ui
 	service, selected := app.selectedService()
 	if !selected {
 		return nil
@@ -152,14 +152,19 @@ func (app *application) settingsChips() []parameterChip {
 	chips := make([]parameterChip, 0, len(entries)+1)
 	for i, name := range entries {
 		detail := name
-		if ui.site != noDefaultSite {
-			if explanation := app.settings.DefaultServiceParameterDetail(ui.site, i); explanation != "" {
-				detail = explanation
-			}
+		if explanation := app.parameterDescription(service, i, name); explanation != "" {
+			detail = explanation
 		}
 		chips = append(chips, parameterChip{i, name, detail, service.ParameterRemoved(i)})
 	}
 	return append(chips, parameterChip{-1, "他のパラメータ", "リストにないパラメータ", service.RemoveUnknown})
+}
+
+func (app *application) parameterDescription(service core.CustomService, index int, entry string) string {
+	if app.ui.site != noDefaultSite {
+		return app.settings.DefaultServiceParameterDetail(app.ui.site, index)
+	}
+	return service.ParameterDescriptions[entry]
 }
 
 func (app *application) refreshChipPanel() {

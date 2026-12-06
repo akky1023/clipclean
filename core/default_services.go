@@ -3,6 +3,7 @@ package core
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"regexp"
 	"slices"
@@ -104,22 +105,31 @@ func (s Settings) DefaultServiceParameterDetail(site Site, parameterIndex int) s
 	if !validDefaultSite(site) || parameterIndex < 0 {
 		return ""
 	}
-	if overlay := s.defaultService[site]; overlay == nil {
+	overlay := s.defaultService[site]
+	if overlay == nil {
 		if parameterIndex < len(sites[site].rules) {
 			return sites[site].rules[parameterIndex].Label
 		}
 		return ""
 	}
-	entries := s.defaultService[site].ParameterEntries()
+	entries := overlay.ParameterEntries()
 	if parameterIndex >= len(entries) {
 		return ""
 	}
+	entry := entries[parameterIndex]
+	if description, exists := overlay.ParameterDescriptions[entry]; exists {
+		return description
+	}
+	return defaultParameterDescription(site, entry)
+}
+
+func defaultParameterDescription(site Site, entry string) string {
 	for _, rule := range sites[site].rules {
-		entry := rule.ID
+		name := rule.ID
 		if rule.ID == utm.ID {
-			entry = "/" + utmRegex + "/"
+			name = "/" + utmRegex + "/"
 		}
-		if entries[parameterIndex] == entry {
+		if name == entry {
 			return rule.Label
 		}
 	}
@@ -129,17 +139,35 @@ func (s Settings) DefaultServiceParameterDetail(site Site, parameterIndex int) s
 // WithDefaultService replaces the editable fields, retaining chip choices for
 // entries whose names remain in the new list.
 func (s Settings) WithDefaultService(site Site, name, hosts, parameters string) (Settings, error) {
+	return s.withDefaultService(site, name, hosts, parameters, false)
+}
+
+// WithDefaultServiceEditor saves parameter entries with optional descriptions.
+func (s Settings) WithDefaultServiceEditor(site Site, name, hosts, parameters string) (Settings, error) {
+	return s.withDefaultService(site, name, hosts, parameters, true)
+}
+
+func (s Settings) withDefaultService(site Site, name, hosts, parameters string, editDescriptions bool) (Settings, error) {
 	if !s.HasDefaultService(site) {
 		return s, errors.New("サービスが見つかりません")
 	}
 	if len(name)+len(hosts)+len(parameters) > MaxSettingsBytes {
 		return s, errors.New("設定ファイルが大きすぎます")
 	}
-	service, err := parseService(name, hosts, parameters, site)
+	service, err := parseService(name, hosts, parameters, site, editDescriptions)
 	if err != nil {
 		return s, err
 	}
 	previous := s.DefaultService(site)
+	if editDescriptions {
+		for _, entry := range service.ParameterEntries() {
+			if _, exists := service.ParameterDescriptions[entry]; !exists && defaultParameterDescription(site, entry) != "" {
+				service.setParameterDescription(entry, "")
+			}
+		}
+	} else {
+		service.copyParameterDescriptions(previous)
+	}
 	service.RemoveUnknown = previous.RemoveUnknown
 	for _, parameter := range service.Parameters {
 		if slices.Contains(previous.DisabledParameters, parameter) ||
@@ -265,6 +293,7 @@ func cloneCustomService(service CustomService) CustomService {
 	service.AdditionalHosts = slices.Clone(service.AdditionalHosts)
 	service.Parameters = slices.Clone(service.Parameters)
 	service.ParameterRegex = slices.Clone(service.ParameterRegex)
+	service.ParameterDescriptions = maps.Clone(service.ParameterDescriptions)
 	service.DisabledParameters = slices.Clone(service.DisabledParameters)
 	service.DisabledParameterRegex = slices.Clone(service.DisabledParameterRegex)
 	return service

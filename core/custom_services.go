@@ -13,15 +13,16 @@ import (
 
 // CustomService configures which query parameters to remove from its hosts.
 type CustomService struct {
-	Name                   string   `json:"name"`
-	Host                   string   `json:"host"`
-	AdditionalHosts        []string `json:"additionalHosts,omitempty"`
-	Parameters             []string `json:"parameters"`
-	ParameterRegex         []string `json:"parameterRegex,omitempty"`
-	DisabledParameters     []string `json:"disabledParameters,omitempty"`
-	DisabledParameterRegex []string `json:"disabledParameterRegex,omitempty"`
-	RemoveUnknown          bool     `json:"removeUnknown,omitempty"`
-	ExactHosts             bool     `json:"exactHosts,omitempty"` // Older settings used implicit www and trailing-dot aliases.
+	Name                   string            `json:"name"`
+	Host                   string            `json:"host"`
+	AdditionalHosts        []string          `json:"additionalHosts,omitempty"`
+	Parameters             []string          `json:"parameters"`
+	ParameterRegex         []string          `json:"parameterRegex,omitempty"`
+	ParameterDescriptions  map[string]string `json:"parameterDescriptions,omitempty"`
+	DisabledParameters     []string          `json:"disabledParameters,omitempty"`
+	DisabledParameterRegex []string          `json:"disabledParameterRegex,omitempty"`
+	RemoveUnknown          bool              `json:"removeUnknown,omitempty"`
+	ExactHosts             bool              `json:"exactHosts,omitempty"` // Older settings used implicit www and trailing-dot aliases.
 	regex                  []*regexp.Regexp
 	domainRegex            []*regexp.Regexp
 	urlRegex               []*regexp.Regexp
@@ -55,24 +56,27 @@ func (s Settings) CustomServiceParameterRemoved(index, parameterIndex int) bool 
 }
 
 func (s Settings) CustomService(index int) CustomService {
-	service := s.custom[index]
-	service.AdditionalHosts = slices.Clone(service.AdditionalHosts)
-	service.Parameters = slices.Clone(service.Parameters)
-	service.ParameterRegex = slices.Clone(service.ParameterRegex)
-	service.DisabledParameters = slices.Clone(service.DisabledParameters)
-	service.DisabledParameterRegex = slices.Clone(service.DisabledParameterRegex)
-	return service
+	return cloneCustomService(s.custom[index])
 }
 
 // WithCustomService adds a service at index -1 or replaces the service at index.
 func (s Settings) WithCustomService(index int, name, hosts, parameters string) (Settings, error) {
+	return s.withCustomService(index, name, hosts, parameters, false)
+}
+
+// WithCustomServiceEditor saves parameter entries with optional descriptions.
+func (s Settings) WithCustomServiceEditor(index int, name, hosts, parameters string) (Settings, error) {
+	return s.withCustomService(index, name, hosts, parameters, true)
+}
+
+func (s Settings) withCustomService(index int, name, hosts, parameters string, editDescriptions bool) (Settings, error) {
 	if index < -1 || index >= len(s.custom) {
 		return s, errors.New("サービスが見つかりません")
 	}
 	if len(name)+len(hosts)+len(parameters) > MaxSettingsBytes {
 		return s, errors.New("設定ファイルが大きすぎます")
 	}
-	service, err := parseService(name, hosts, parameters, siteCount)
+	service, err := parseService(name, hosts, parameters, siteCount, editDescriptions)
 	if err != nil {
 		return s, err
 	}
@@ -101,6 +105,9 @@ func (s Settings) WithCustomService(index int, name, hosts, parameters string) (
 		next.custom = append(next.custom, service)
 	} else {
 		previous := s.custom[index]
+		if !editDescriptions {
+			service.copyParameterDescriptions(previous)
+		}
 		service.RemoveUnknown = previous.RemoveUnknown
 		for _, parameter := range service.Parameters {
 			if slices.Contains(previous.DisabledParameters, parameter) {
@@ -182,7 +189,7 @@ func parameterSeparator(r rune) bool {
 	return unicode.IsSpace(r) || strings.ContainsRune(",、，", r)
 }
 
-func parseService(name, hosts, parameters string, site Site) (CustomService, error) {
+func parseService(name, hosts, parameters string, site Site, editDescriptions bool) (CustomService, error) {
 	var hostList []string
 	for line := range strings.SplitSeq(hosts, "\n") {
 		line = strings.TrimSpace(line)
@@ -204,6 +211,16 @@ func parseService(name, hosts, parameters string, site Site) (CustomService, err
 	service := CustomService{Name: name, Host: hostList[0], AdditionalHosts: hostList[1:], ExactHosts: true}
 	for line := range strings.SplitSeq(parameters, "\n") {
 		line = strings.TrimSpace(line)
+		if editDescriptions {
+			entry, description, annotated := splitParameterDescription(line)
+			if annotated {
+				if entry == "" || !strings.HasPrefix(entry, "/") && !validParameterName(entry) {
+					return CustomService{}, errors.New("説明を付けるパラメータは1行に1つずつ入力してください")
+				}
+				service.setParameterDescription(entry, strings.TrimSpace(description))
+				line = entry
+			}
+		}
 		if strings.HasPrefix(line, "/") {
 			expression, err := delimitedPattern(line)
 			if err != nil {
@@ -217,6 +234,24 @@ func parseService(name, hosts, parameters string, site Site) (CustomService, err
 		}
 	}
 	return validateService(service, site)
+}
+
+func (s *CustomService) copyParameterDescriptions(previous CustomService) {
+	if len(previous.ParameterDescriptions) == 0 {
+		return
+	}
+	for _, entry := range s.ParameterEntries() {
+		if description, exists := previous.ParameterDescriptions[entry]; exists {
+			s.setParameterDescription(entry, description)
+		}
+	}
+}
+
+func (s *CustomService) setParameterDescription(entry, description string) {
+	if s.ParameterDescriptions == nil {
+		s.ParameterDescriptions = make(map[string]string)
+	}
+	s.ParameterDescriptions[entry] = description
 }
 
 func delimitedPattern(entry string) (string, error) {
@@ -262,6 +297,13 @@ func normalizeDefaultParameterExpressions(service *CustomService, site Site) {
 				continue
 			}
 			service.Parameters = append(service.Parameters, rule.ID)
+			entry := "/" + expression + "/"
+			if description, ok := service.ParameterDescriptions[entry]; ok {
+				if _, exists := service.ParameterDescriptions[rule.ID]; !exists {
+					service.ParameterDescriptions[rule.ID] = description
+				}
+				delete(service.ParameterDescriptions, entry)
+			}
 			if slices.Contains(service.DisabledParameterRegex, expression) {
 				service.DisabledParameters = append(service.DisabledParameters, rule.ID)
 				service.DisabledParameterRegex = setDisabled(service.DisabledParameterRegex, expression, false)
@@ -348,6 +390,11 @@ func validateService(service CustomService, allowedSite Site) (CustomService, er
 		seenRegex[expression] = true
 	}
 	service.ParameterRegex = expressions
+	for _, description := range service.ParameterDescriptions {
+		if !utf8.ValidString(description) || strings.ContainsAny(description, "\r\n\x00") {
+			return CustomService{}, invalidField("parameterDescriptions")
+		}
+	}
 	for _, disabled := range service.DisabledParameters {
 		if !slices.Contains(service.Parameters, disabled) {
 			return CustomService{}, invalidField("disabledParameters")

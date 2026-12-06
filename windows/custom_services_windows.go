@@ -36,25 +36,26 @@ func (app *application) buildServiceControls() {
 		ui.serviceHostsText,
 	}
 
+	const editorWidth = serviceEditorWidth - rulesLeft - pageMargin
 	ui.serviceEditor = []uintptr{
 		app.control("STATIC", "サービスを追加", 0, 0, rulesLeft, 24, 288, 28, true),
-		app.control("STATIC", "サービス名", 0, 0, rulesLeft, 58, rulesWidth, 24, false),
+		app.control("STATIC", "サービス名", 0, 0, rulesLeft, 58, editorWidth, 24, false),
 	}
-	ui.serviceName = app.control("EDIT", "", serviceTextStyle, idServiceName, rulesLeft, 83, rulesWidth, 27, false)
+	ui.serviceName = app.control("EDIT", "", serviceTextStyle, idServiceName, rulesLeft, 83, editorWidth, 27, false)
 	ui.serviceEditor = append(ui.serviceEditor, ui.serviceName,
-		app.control("STATIC", "対象のホスト名・URL", 0, 0, rulesLeft, 115, rulesWidth, 24, false))
-	ui.serviceHosts = app.control("EDIT", "", serviceLinesStyle, idServiceHost, rulesLeft, 140, rulesWidth, 53, false)
+		app.control("STATIC", "対象のホスト名・URL", 0, 0, rulesLeft, 115, editorWidth, 24, false))
+	ui.serviceHosts = app.control("EDIT", "", serviceLinesStyle, idServiceHost, rulesLeft, 140, editorWidth, 73, false)
 	ui.serviceEditor = append(ui.serviceEditor, ui.serviceHosts,
-		app.control("STATIC", "*.example.com は本体と全階層に一致。正規表現は /.../。", 0, 0, rulesLeft, 197, rulesWidth, 23, false),
-		app.control("STATIC", "パラメータ名", 0, 0, rulesLeft, 227, rulesWidth-158, 24, false))
-	ui.serviceParameters = app.control("EDIT", "", serviceLinesStyle, idServiceKeys, rulesLeft, 253, rulesWidth, 58, false)
+		app.control("STATIC", "*.example.com は本体・全階層に一致。正規表現は /.../。", 0, 0, rulesLeft, 217, editorWidth, 23, false),
+		app.control("STATIC", "パラメータ名", 0, 0, rulesLeft, 247, editorWidth-158, 24, false))
+	ui.serviceParameters = app.control("EDIT", "", serviceLinesStyle, idServiceKeys, rulesLeft, 273, editorWidth, 90, false)
 	ui.regexHelpButton = app.control("BUTTON", "正規表現のヘルプ", push, idRegexHelp,
-		rulesLeft+rulesWidth-148, 219, 148, 30, false)
+		rulesLeft+editorWidth-148, 239, 148, 30, false)
 	ui.serviceEditor = append(ui.serviceEditor, ui.serviceParameters,
 		ui.regexHelpButton,
-		app.control("STATIC", "名前は改行やカンマで区切る。正規表現は /.../ で囲む。", 0, 0, rulesLeft, 315, rulesWidth, 24, false),
-		app.control("BUTTON", "保存", push, idSaveService, rulesLeft, 352, 108, 32, false),
-		app.control("BUTTON", "キャンセル", push, idCancelEdit, rulesLeft+120, 352, 108, 32, false))
+		app.control("STATIC", "1 行に 1 件。説明を付ける場合は 名前:説明 と入力。", 0, 0, rulesLeft, 367, editorWidth, 24, false),
+		app.control("BUTTON", "保存", push, idSaveService, rulesLeft, 404, 108, 32, false),
+		app.control("BUTTON", "キャンセル", push, idCancelEdit, rulesLeft+120, 404, 108, 32, false))
 	for _, field := range []uintptr{ui.serviceName, ui.serviceHosts, ui.serviceParameters} {
 		sendMessage.Call(field, editLimitText, core.MaxSettingsBytes, 0)
 	}
@@ -186,12 +187,17 @@ func (app *application) beginServiceEdit(add bool) {
 	ui.editingService = true
 	ui.editingIndex = -1
 	ui.editingDefault = !add && ui.site != noDefaultSite
+	app.resizeSettingsWindow()
 	name, host, keys := "", "", ""
 	if !add {
 		ui.editingIndex = ui.customIndex
 		name = service.Name
 		host = strings.Join(service.HostList(), "\r\n")
-		keys = strings.Join(service.ParameterEntries(), "\r\n")
+		entries := service.ParameterEntries()
+		for i, entry := range entries {
+			entries[i] = core.ParameterEditorLine(entry, app.parameterDescription(service, i, entry))
+		}
+		keys = strings.Join(entries, "\r\n")
 	}
 	setText := user32.NewProc("SetWindowTextW")
 	title := "サービスを編集"
@@ -212,6 +218,7 @@ func (app *application) beginServiceEdit(add bool) {
 func (app *application) finishServiceEdit() {
 	ui := &app.ui
 	ui.editingService = false
+	app.resizeSettingsWindow()
 	user32.NewProc("EnableWindow").Call(ui.siteList, 1)
 	app.refreshSettings()
 	user32.NewProc("SetFocus").Call(ui.siteList)
@@ -245,9 +252,9 @@ func (app *application) serviceCommand(id int) bool {
 		var next core.Settings
 		var err error
 		if ui.editingDefault {
-			next, err = app.settings.WithDefaultService(ui.site, name, hosts, parameters)
+			next, err = app.settings.WithDefaultServiceEditor(ui.site, name, hosts, parameters)
 		} else {
-			next, err = app.settings.WithCustomService(ui.editingIndex, name, hosts, parameters)
+			next, err = app.settings.WithCustomServiceEditor(ui.editingIndex, name, hosts, parameters)
 		}
 		if err != nil {
 			errorBox(app.window, "サービスを保存できませんでした。入力内容を確認してください。", err)

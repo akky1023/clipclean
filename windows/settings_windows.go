@@ -20,15 +20,17 @@ import (
 )
 
 const (
-	settingsStyle     = 0x00ca0000 | 0x02000000 // Caption, system menu, minimize button and WS_CLIPCHILDREN.
-	settingsExStyle   = 0x02000000              // WS_EX_COMPOSITED double-buffers child controls.
-	mainWidth         = 640
-	preferencesWidth  = 442
-	settingsHeight    = 404
-	preferencesHeight = 438
-	pageMargin        = 20
-	rulesLeft         = 202
-	rulesWidth        = mainWidth - rulesLeft - pageMargin
+	settingsStyle       = 0x00ca0000 | 0x02000000 // Caption, system menu, minimize button and WS_CLIPCHILDREN.
+	settingsExStyle     = 0x02000000              // WS_EX_COMPOSITED double-buffers child controls.
+	mainWidth           = 640
+	preferencesWidth    = 442
+	settingsHeight      = 404
+	serviceEditorWidth  = mainWidth + 56
+	serviceEditorHeight = settingsHeight + 52
+	preferencesHeight   = 438
+	pageMargin          = 20
+	rulesLeft           = 202
+	rulesWidth          = mainWidth - rulesLeft - pageMargin
 
 	cbAddString       = 0x0143
 	cbGetCurSel       = 0x0147
@@ -133,6 +135,8 @@ func (ui *settingsUI) windowSize() (uintptr, uintptr) {
 	width, height := int32(mainWidth), int32(settingsHeight)
 	if ui.preferences {
 		width, height = preferencesWidth, preferencesHeight
+	} else if ui.editingService {
+		width, height = serviceEditorWidth, serviceEditorHeight
 	}
 	bounds := rect{right: int32(ui.scale(width)), bottom: int32(ui.vertical(height))}
 	user32.NewProc("AdjustWindowRectEx").Call(uintptr(unsafe.Pointer(&bounds)), settingsStyle, 0, settingsExStyle)
