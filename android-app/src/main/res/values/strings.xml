@@ -27,7 +27,7 @@
     <string name="delete">削除</string>
     <string name="service_name_label">サービス名</string>
     <string name="service_hosts_label">URL またはホスト名</string>
-    <string name="service_hosts_help">短縮 URL も登録できます。複数ある場合は改行で区切ります。URL を入力すると、そのホスト名が登録されます。URL の正規表現は /.../ で囲み、URL 全体から検索します。</string>
+    <string name="service_hosts_help">ホスト名または URL を改行で区切ります。ホスト名は完全一致で、*.example.com は example.com 自体と全階層のサブドメインに一致します。URL はホスト名として登録されます。URL の正規表現は /.../ で囲みます。</string>
     <string name="service_parameters_label">削除するパラメータ名</string>
     <string name="service_parameters_help">名前は改行、空白、カンマで区切れます。正規表現は /.../ で囲みます。</string>
     <string name="service_regex_help_title">正規表現のヘルプ</string>

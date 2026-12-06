@@ -104,7 +104,7 @@ func cleanURL(input string, settings Settings) (string, bool) {
 	site, ok := settings.defaultSiteFor(host, uri.Path, input)
 	var custom CustomService
 	if site == siteCount {
-		custom, ok = settings.customServiceForHost(host)
+		custom, ok = settings.customServiceForHost(host, input)
 		if !ok {
 			site, custom, ok = settings.serviceForURL(input)
 		}

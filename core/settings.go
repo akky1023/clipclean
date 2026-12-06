@@ -164,6 +164,12 @@ func DecodeSettings(data []byte) (Settings, error) {
 			if err := json.Unmarshal(raw, &service); err != nil {
 				return Settings{}, invalidField("service")
 			}
+			if !service.ExactHosts {
+				service.Host = DefaultHostLabel(Site(i), service.Host)
+				for index, host := range service.AdditionalHosts {
+					service.AdditionalHosts[index] = DefaultHostLabel(Site(i), host)
+				}
+			}
 			migrateLegacyParameters(&service, true)
 			service, err = validateService(service, Site(i))
 			if err != nil {

@@ -21,7 +21,9 @@ type CustomService struct {
 	DisabledParameters     []string `json:"disabledParameters,omitempty"`
 	DisabledParameterRegex []string `json:"disabledParameterRegex,omitempty"`
 	RemoveUnknown          bool     `json:"removeUnknown,omitempty"`
+	ExactHosts             bool     `json:"exactHosts,omitempty"` // Older settings used implicit www and trailing-dot aliases.
 	regex                  []*regexp.Regexp
+	domainRegex            []*regexp.Regexp
 	urlRegex               []*regexp.Regexp
 }
 
@@ -199,7 +201,7 @@ func parseService(name, hosts, parameters string, site Site) (CustomService, err
 	if len(hostList) == 0 {
 		return CustomService{}, invalidCustomHost()
 	}
-	service := CustomService{Name: name, Host: hostList[0], AdditionalHosts: hostList[1:]}
+	service := CustomService{Name: name, Host: hostList[0], AdditionalHosts: hostList[1:], ExactHosts: true}
 	for line := range strings.SplitSeq(parameters, "\n") {
 		line = strings.TrimSpace(line)
 		if strings.HasPrefix(line, "/") {
@@ -278,15 +280,17 @@ func validateService(service CustomService, allowedSite Site) (CustomService, er
 				return CustomService{}, err
 			}
 		}
-		key := customHostKey(host)
-		if allowedSite != siteCount {
-			key = host // Built-in aliases are individually editable.
+		key := host
+		if allowedSite == siteCount && !service.ExactHosts {
+			key = customHostKey(host)
 		}
 		if !seenHosts[key] {
 			hosts = append(hosts, host)
 			seenHosts[key] = true
 			if pattern != nil {
 				service.urlRegex = append(service.urlRegex, pattern)
+			} else {
+				service.domainRegex = append(service.domainRegex, compileDomainPattern(host))
 			}
 		}
 	}
@@ -367,10 +371,6 @@ func uniqueEntries(entries []string) []string {
 	return unique
 }
 
-func normalizeCustomHost(input string) (string, error) {
-	return normalizeHostForSite(input, siteCount)
-}
-
 func normalizeHostForSite(input string, allowedSite Site) (string, error) {
 	input = strings.TrimSpace(input)
 	if strings.Contains(input, "://") {
@@ -380,7 +380,8 @@ func normalizeHostForSite(input string, allowedSite Site) (string, error) {
 		}
 		input = parsed.Hostname()
 	}
-	host := strings.TrimSuffix(strings.ToLower(input), ".")
+	base, wildcard := strings.CutPrefix(strings.ToLower(input), "*.")
+	host := strings.TrimSuffix(base, ".")
 	key := customHostKey(host)
 	if len(host) > 253 || key == "" {
 		return "", invalidCustomHost()
@@ -389,6 +390,9 @@ func normalizeHostForSite(input string, allowedSite Site) (string, error) {
 		if !hostLabel.MatchString(label) {
 			return "", invalidCustomHost()
 		}
+	}
+	if wildcard {
+		return "*." + host, nil
 	}
 	for _, alias := range []string{key, "www." + key} {
 		if site, _ := siteFor(alias, ""); site != siteCount && site != allowedSite {
@@ -399,7 +403,7 @@ func normalizeHostForSite(input string, allowedSite Site) (string, error) {
 }
 
 func invalidCustomHost() error {
-	return errors.New("ホスト名、http(s) のURL、または /…/ で囲んだ正規表現を入力してください")
+	return errors.New("ホスト名、*.付きのホスト名、http(s) のURL、または /…/ で囲んだ正規表現を入力してください")
 }
 
 func (s CustomService) registerHosts(registered map[string]bool) error {
@@ -408,7 +412,9 @@ func (s CustomService) registerHosts(registered map[string]bool) error {
 		if registered[key] {
 			return fmt.Errorf("別のサービスに登録済みのホストです（%s）", host)
 		}
-		registered[key] = true
+	}
+	for _, host := range s.HostList() {
+		registered[customHostKey(host)] = true
 	}
 	return nil
 }
@@ -424,19 +430,37 @@ func customHostKey(host string) string {
 	return strings.TrimPrefix(strings.TrimSuffix(host, "."), "www.")
 }
 
-func (s Settings) customServiceForHost(host string) (CustomService, bool) {
-	key := customHostKey(host)
+func (s Settings) customServiceForHost(host, input string) (CustomService, bool) {
 	for _, service := range s.custom {
-		if customHostKey(service.Host) == key {
+		if service.matchesDomain(input) || !service.ExactHosts && service.matchesLegacyAlias(host, false) {
 			return service, true
-		}
-		for _, alias := range service.AdditionalHosts {
-			if customHostKey(alias) == key {
-				return service, true
-			}
 		}
 	}
 	return CustomService{}, false
+}
+
+func compileDomainPattern(entry string) *regexp.Regexp {
+	host, wildcard := strings.CutPrefix(entry, "*.")
+	prefix := `(?i:^https?://)`
+	if wildcard {
+		prefix += `(?:[A-Za-z0-9-]+\.)*`
+	}
+	return regexp.MustCompile(prefix + `(?i:` + regexp.QuoteMeta(host) + `)(?:[/?#:]|$)`)
+}
+
+func (s CustomService) matchesDomain(input string) bool {
+	return slices.ContainsFunc(s.domainRegex, func(pattern *regexp.Regexp) bool {
+		return pattern.MatchString(input)
+	})
+}
+
+func (s CustomService) matchesLegacyAlias(host string, builtIn bool) bool {
+	if builtIn && builtInHost(host) {
+		return false
+	}
+	return slices.ContainsFunc(s.HostList(), func(listed string) bool {
+		return (!builtIn || !builtInHost(listed)) && customHostKey(listed) == customHostKey(host)
+	})
 }
 
 func (s CustomService) matchesURL(input string) bool {

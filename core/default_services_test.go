@@ -20,6 +20,50 @@ func TestDefaultHostsBelongToTheirSites(t *testing.T) {
 	}
 }
 
+func TestLegacyDefaultURLMigration(t *testing.T) {
+	const extraPattern = `/^https://video\.example/watch\?/`
+	legacy := Settings{custom: []CustomService{{Name: "Own", Host: "own.example", Parameters: []string{"ref"}}}}
+	legacy.defaultService[YouTube] = &CustomService{
+		Name: "Video", Host: legacyDefaultHostPattern("youtube.com"),
+		AdditionalHosts: []string{legacyDefaultHostPattern("www.youtube.com"), extraPattern},
+		Parameters:      []string{"si"},
+	}
+	settings, err := DecodeSettings(EncodeSettings(legacy))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := settings.DefaultService(YouTube).HostList(), []string{"youtube.com", "www.youtube.com", extraPattern}; !slices.Equal(got, want) {
+		t.Fatalf("migrated hosts = %q, want %q", got, want)
+	}
+	migrated := EncodeSettings(settings)
+	settings, err = DecodeSettings(migrated)
+	if err != nil || !bytes.Equal(EncodeSettings(settings), migrated) {
+		t.Fatalf("migrated settings round trip: %v", err)
+	}
+	for _, test := range []struct{ input, want string }{
+		{"https://www.youtube.com/watch?v=1&si=1", "https://www.youtube.com/watch?v=1"},
+		{"https://video.example/watch?si=1", "https://video.example/watch"},
+		{"https://www.own.example./?ref=1", "https://www.own.example./"},
+	} {
+		if got := Clean(test.input, settings).Text; got != test.want {
+			t.Errorf("Clean(%q) = %q, want %q", test.input, got, test.want)
+		}
+	}
+}
+
+func TestEditedDefaultWildcard(t *testing.T) {
+	settings, err := (Settings{}).WithDefaultService(Amazon, "Amazon", "*.amazon.co.jp", "ref")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := Clean("https://shop.a.amazon.co.jp/dp/123?ref=1", settings).Text; got != "https://shop.a.amazon.co.jp/dp/123" {
+		t.Errorf("subdomain was not cleaned: %s", got)
+	}
+	if Clean("https://www.amazon.co.jp/ap/signin?ref=1", settings).Supported {
+		t.Fatal("reserved host lost its path restriction")
+	}
+}
+
 func TestDefaultServiceEditDeleteAndReset(t *testing.T) {
 	initial := Settings{EmbeddedURLs: true}
 	var err error
@@ -136,10 +180,7 @@ func TestFreshDefaultServicePatternsRoundTrip(t *testing.T) {
 	for siteIndex := range SiteCount() {
 		site := Site(siteIndex)
 		fresh := initial.DefaultService(site)
-		wantHosts := make([]string, 0, len(defaultHosts[site]))
-		for _, host := range defaultHosts[site] {
-			wantHosts = append(wantHosts, defaultHostPattern(host))
-		}
+		wantHosts := defaultHosts[site]
 		if got := fresh.HostList(); !slices.Equal(got, wantHosts) {
 			t.Errorf("%s default URL entries = %q, want %q", sites[site].label, got, wantHosts)
 		}
@@ -261,7 +302,7 @@ func TestEditedDefaultHostAliasesStayExact(t *testing.T) {
 			t.Errorf("renamed %s supported=%t, want %t", test.host, got, test.supported)
 		}
 	}
-	listed := slices.DeleteFunc(service.HostList(), func(host string) bool { return host == defaultHostPattern("www.x.com") })
+	listed := slices.DeleteFunc(service.HostList(), func(host string) bool { return host == "www.x.com" })
 	edited, err := renamed.WithDefaultService(X, "Renamed", strings.Join(listed, "\n"), strings.Join(service.ParameterEntries(), "\n"))
 	if err != nil {
 		t.Fatal(err)

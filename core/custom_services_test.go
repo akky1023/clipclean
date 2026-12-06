@@ -7,7 +7,7 @@ import (
 )
 
 func TestCleanCustomService(t *testing.T) {
-	settings, err := (Settings{}).WithCustomService(-1, "ブログ", " ExAmPlE.com. ", "ref, ref\n/utm_.*/")
+	settings, err := (Settings{}).WithCustomService(-1, "ブログ", " ExAmPlE.com.\nwww.example.com ", "ref, ref\n/utm_.*/")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -20,7 +20,7 @@ func TestCleanCustomService(t *testing.T) {
 		supported   bool
 	}{
 		{"https://www.example.com/a?%72ef=1&utm_source=x&id=a%20b&ref=2#heading", "https://www.example.com/a?id=a%20b#heading", true},
-		{"https://example.com./?ref=1", "https://example.com./", true},
+		{"https://example.com./?ref=1", "https://example.com./?ref=1", false},
 		{"https://example.com/?Ref=1&utm=2", "https://example.com/?Ref=1&utm=2", true},
 		{"https://example.com.evil.test/?ref=1", "https://example.com.evil.test/?ref=1", false},
 		{"https://other.example.com/?ref=1", "https://other.example.com/?ref=1", false},
@@ -91,7 +91,7 @@ func TestCustomServiceWithMultipleHostsAndRegex(t *testing.T) {
 		t.Fatal(err)
 	}
 	service := settings.CustomService(0)
-	if got := strings.Join(service.HostList(), ","); got != "example.com,example.org,sho.rt" {
+	if got := strings.Join(service.HostList(), ","); got != "example.com,www.example.com,example.org,sho.rt" {
 		t.Fatalf("unexpected host list: %s", got)
 	}
 	snapshot := EncodeSettings(settings)
@@ -173,7 +173,7 @@ func TestRemoveUnknownPerCustomService(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, test := range []struct{ input, want string }{
-		{"https://www.example.com/?source=1&unknown=2#heading", "https://www.example.com/#heading"},
+		{"https://example.com/?source=1&unknown=2#heading", "https://example.com/#heading"},
 		{"https://example.org/?ref=1&unknown=2", "https://example.org/?unknown=2"},
 		{"https://x.com/user/status/1?unknown=2", "https://x.com/user/status/1?unknown=2"},
 	} {
@@ -310,6 +310,38 @@ short.example`, "/utm_.*/")
 	for _, hosts := range []string{"/(/", "/unclosed", "//", "regex: example"} {
 		if _, err := settings.WithCustomService(-1, "Invalid", hosts, "ref"); err == nil {
 			t.Errorf("accepted invalid URL pattern %q", hosts)
+		}
+	}
+}
+
+func TestDomainURLPatterns(t *testing.T) {
+	settings, err := (Settings{}).WithCustomService(-1, "Domains", "example.com\n*.example.net", "ref")
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings, err = DecodeSettings(EncodeSettings(settings))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		input, want string
+	}{
+		{"HTTP://EXAMPLE.COM:80/path?ref=1#heading", "HTTP://EXAMPLE.COM:80/path#heading"},
+		{"https://www.example.com/?ref=1", "https://www.example.com/?ref=1"},
+		{"https://example.net?ref=1", "https://example.net"},
+		{"https://shop-1.example.net?ref=1", "https://shop-1.example.net"},
+		{"https://a.b.example.net?ref=1", "https://a.b.example.net"},
+		{"https://evil-example.net?ref=1", "https://evil-example.net?ref=1"},
+		{"https://a.example.net.evil.test?ref=1", "https://a.example.net.evil.test?ref=1"},
+		{"https://a_b.example.net?ref=1", "https://a_b.example.net?ref=1"},
+	} {
+		if got := Clean(test.input, settings); got.Text != test.want || got.Supported != (test.input != test.want) {
+			t.Errorf("Clean(%q) = %+v, want %q", test.input, got, test.want)
+		}
+	}
+	for _, invalid := range []string{"*example.net", "*.*.example.net", "example.*.net", "*."} {
+		if _, err := settings.WithCustomService(-1, "Invalid", invalid, "ref"); err == nil {
+			t.Errorf("accepted invalid domain %q", invalid)
 		}
 	}
 }

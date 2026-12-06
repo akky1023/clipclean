@@ -26,18 +26,15 @@ var defaultHosts = buildDefaultHosts()
 var defaultURLPatterns = func() [siteCount]CustomService {
 	var defaults [siteCount]CustomService
 	for i, hosts := range defaultHosts {
-		var entries []string
+		defaults[i] = CustomService{Host: hosts[0], AdditionalHosts: hosts[1:], ExactHosts: true}
 		for _, host := range hosts {
-			entry := defaultHostPattern(host)
-			entries = append(entries, entry)
-			defaults[i].urlRegex = append(defaults[i].urlRegex, regexp.MustCompile(entry[1:len(entry)-1]))
+			defaults[i].domainRegex = append(defaults[i].domainRegex, compileDomainPattern(host))
 		}
-		defaults[i].Host, defaults[i].AdditionalHosts = entries[0], entries[1:]
 	}
 	return defaults
 }()
 
-func defaultHostPattern(host string) string {
+func legacyDefaultHostPattern(host string) string {
 	return `/(?i:^https?://` + regexp.QuoteMeta(host) + `)(?::[0-9]*)?(?:[/?#]|$)/`
 }
 
@@ -45,7 +42,7 @@ func defaultHostPattern(host string) string {
 func DefaultHostLabel(site Site, entry string) string {
 	if validDefaultSite(site) {
 		for _, host := range defaultHosts[site] {
-			if entry == defaultHostPattern(host) {
+			if entry == legacyDefaultHostPattern(host) {
 				return host
 			}
 		}
@@ -270,33 +267,16 @@ func (s Settings) defaultSiteFor(host, path, input string) (Site, bool) {
 			return site, false
 		}
 		if overlay := s.defaultService[site]; overlay != nil {
-			return site, pathOK && (serviceHasHost(*overlay, host) || overlay.matchesURL(input))
+			return site, pathOK && (overlay.matchesDomain(input) || overlay.matchesURL(input))
 		}
-		return site, pathOK && defaultURLPatterns[site].matchesURL(input)
+		return site, pathOK && defaultURLPatterns[site].matchesDomain(input)
 	}
 	for i, overlay := range s.defaultService {
-		if overlay != nil && !s.defaultDeleted[i] && serviceHasHost(*overlay, host) {
+		if overlay != nil && !s.defaultDeleted[i] && (overlay.matchesDomain(input) || !overlay.ExactHosts && overlay.matchesLegacyAlias(host, true)) {
 			return Site(i), true
 		}
 	}
 	return siteCount, false
-}
-
-func serviceHasHost(service CustomService, host string) bool {
-	for _, listed := range service.HostList() {
-		if listed == host {
-			return true
-		}
-		// Newly added hosts use the custom-service www/trailing-dot aliases.
-		// Original hosts retain their exact supported variants when edited.
-		if builtInHost(listed) || builtInHost(host) {
-			continue
-		}
-		if customHostKey(listed) == customHostKey(host) {
-			return true
-		}
-	}
-	return false
 }
 
 func builtInHost(host string) bool {

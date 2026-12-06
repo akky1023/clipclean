@@ -45,7 +45,7 @@ func (app *application) buildServiceControls() {
 		app.control("STATIC", "対象のホスト名・URL", 0, 0, rulesLeft, 115, rulesWidth, 24, false))
 	ui.serviceHosts = app.control("EDIT", "", serviceLinesStyle, idServiceHost, rulesLeft, 140, rulesWidth, 53, false)
 	ui.serviceEditor = append(ui.serviceEditor, ui.serviceHosts,
-		app.control("STATIC", "URLはホスト名登録。URL正規表現は /.../ で囲む。", 0, 0, rulesLeft, 197, rulesWidth, 23, false),
+		app.control("STATIC", "*.example.com は本体と全階層に一致。正規表現は /.../。", 0, 0, rulesLeft, 197, rulesWidth, 23, false),
 		app.control("STATIC", "パラメータ名", 0, 0, rulesLeft, 227, rulesWidth-158, 24, false))
 	ui.serviceParameters = app.control("EDIT", "", serviceLinesStyle, idServiceKeys, rulesLeft, 253, rulesWidth, 58, false)
 	ui.regexHelpButton = app.control("BUTTON", "正規表現のヘルプ", push, idRegexHelp,
