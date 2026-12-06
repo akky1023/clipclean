@@ -1,5 +1,34 @@
 # Changelog
 
+## [1.0.0](https://github.com/akky1023/clipclean/compare/v0.2.0...v1.0.0) (2026-12-06)
+
+
+### ⚠ BREAKING CHANGES
+
+* use slash-delimited service regexes
+
+### Features
+
+* animate parameter chip reflow ([34801ea](https://github.com/akky1023/clipclean/commit/34801eaba0a853e0df65318c309ef694c0d8e559))
+* animate Windows parameter moves ([7dadb34](https://github.com/akky1023/clipclean/commit/7dadb340739147b916bdcceb133750dcb769e827))
+* check final URLs before cleaning ([bc8e64b](https://github.com/akky1023/clipclean/commit/bc8e64b1ddfc744068756ed9e348308d9099ab25))
+* edit Windows parameter descriptions ([9038ff3](https://github.com/akky1023/clipclean/commit/9038ff36b6a178d931eaeebd85b19aacb922e078))
+* refine Windows service settings ([2f74faa](https://github.com/akky1023/clipclean/commit/2f74faa18f19e29c68fac72fce5779918cda69e0))
+* remove UTM parameters across domains ([509c950](https://github.com/akky1023/clipclean/commit/509c9505e40d3ffceb55cbd136a303d9ffe26532))
+* stage parameter chip movement ([7bf1fc2](https://github.com/akky1023/clipclean/commit/7bf1fc2cf1c59de1960fd510650df2b6165a8d46))
+* support domain URL patterns ([1c36bb8](https://github.com/akky1023/clipclean/commit/1c36bb85160dc9b48d2d8de6bb93d18236e784ab))
+* use regexes for built-in service rules ([a445846](https://github.com/akky1023/clipclean/commit/a445846f9be3d22a46f592c8801d8ddb18859d4b))
+* use slash-delimited service regexes ([f290659](https://github.com/akky1023/clipclean/commit/f290659db78d3e837c394370023aa80a733845e6))
+
+
+### Bug Fixes
+
+* disable redirect checks by default ([9b475be](https://github.com/akky1023/clipclean/commit/9b475beef1f3edc30aff9f66afdb944466d7c8b8))
+* display literal parameter names ([9c61047](https://github.com/akky1023/clipclean/commit/9c610470ca844d7ad38433baa2297291d2c5c956))
+* reduce Windows screen flicker ([b10c506](https://github.com/akky1023/clipclean/commit/b10c5066ed01fdd7d4a554825402bb4ea603d574))
+* soften settings button border in dark mode ([0dee9ec](https://github.com/akky1023/clipclean/commit/0dee9ec52478856fd5877bd0066a260def3e155e))
+* unify dark mode button borders ([94cf0d8](https://github.com/akky1023/clipclean/commit/94cf0d8c602199fbc467c1885ee9f4e31f6138b9))
+
 ## [0.2.0](https://github.com/akky1023/clipclean/compare/v0.1.0...v0.2.0) (2026-12-05)
 
 
