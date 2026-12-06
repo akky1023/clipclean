@@ -42,15 +42,19 @@ func (app *application) buildServiceControls() {
 	const editorWidth = serviceEditorWidth - rulesLeft - pageMargin
 	ui.serviceEditor = []uintptr{
 		app.control("STATIC", "サービスを追加", 0, 0, rulesLeft, 24, 288, 28, true),
-		app.control("STATIC", "サービス名", 0, 0, rulesLeft, 58, editorWidth, 24, false),
 	}
+	ui.serviceNameLabel = app.control("STATIC", "サービス名", 0, 0, rulesLeft, 58, editorWidth, 24, false)
+	ui.serviceEditor = append(ui.serviceEditor, ui.serviceNameLabel)
 	ui.serviceName = app.control("EDIT", "", serviceTextStyle, idServiceName, rulesLeft, 83, editorWidth, 27, false)
-	ui.serviceEditor = append(ui.serviceEditor, ui.serviceName,
-		app.control("STATIC", "対象のホスト名・URL", 0, 0, rulesLeft, 115, editorWidth, 24, false))
+	ui.serviceEditor = append(ui.serviceEditor, ui.serviceName)
+	ui.serviceHostLabel = app.control("STATIC", "対象のホスト名・URL", 0, 0, rulesLeft, 115, editorWidth, 24, false)
+	ui.serviceEditor = append(ui.serviceEditor, ui.serviceHostLabel)
 	ui.serviceHosts = app.control("EDIT", "", serviceLinesStyle, idServiceHost, rulesLeft, 140, editorWidth, 73, false)
-	ui.serviceEditor = append(ui.serviceEditor, ui.serviceHosts,
-		app.control("STATIC", "*.example.com は本体・全階層に一致。正規表現は /.../。", 0, 0, rulesLeft, 217, editorWidth, 23, false),
-		app.control("STATIC", "パラメータ名", 0, 0, rulesLeft, 247, editorWidth-158, 24, false))
+	ui.serviceEditor = append(ui.serviceEditor, ui.serviceHosts)
+	ui.serviceHostsHelp = app.control("STATIC", "*.example.com は本体・全階層に一致。正規表現は /.../。", 0, 0, rulesLeft, 217, editorWidth, 23, false)
+	ui.serviceEditor = append(ui.serviceEditor, ui.serviceHostsHelp)
+	ui.serviceParameterLabel = app.control("STATIC", "パラメータ名", 0, 0, rulesLeft, 247, editorWidth-158, 24, false)
+	ui.serviceEditor = append(ui.serviceEditor, ui.serviceParameterLabel)
 	ui.serviceParameters = app.control("EDIT", "", serviceLinesStyle, idServiceKeys, rulesLeft, 273, editorWidth, 90, false)
 	ui.regexHelpButton = app.control("BUTTON", "正規表現のヘルプ", push, idRegexHelp,
 		rulesLeft+editorWidth-148, 239, 148, 30, false)
@@ -62,6 +66,7 @@ func (app *application) buildServiceControls() {
 	for _, field := range []uintptr{ui.serviceName, ui.serviceHosts, ui.serviceParameters} {
 		sendMessage.Call(field, editLimitText, core.MaxSettingsBytes, 0)
 	}
+	ui.serviceParameterHelp = ui.serviceEditor[9]
 }
 
 func (app *application) buildRegexHelpPage() {
@@ -98,13 +103,25 @@ func (app *application) showServiceControls(selected bool) {
 	for _, control := range ui.serviceView {
 		showWindow.Call(control, boolArg(visible && selected && !ui.editingService)*5)
 	}
+	showWindow.Call(ui.serviceView[1], boolArg(visible && selected && !ui.editingService && !ui.commonSelected)*5)
+	for _, control := range ui.serviceView[3:6] {
+		showWindow.Call(control, boolArg(visible && selected && !ui.editingService && !ui.commonSelected)*5)
+	}
 	for _, control := range ui.serviceEditor {
 		showWindow.Call(control, boolArg(visible && ui.editingService)*5)
+	}
+	if ui.editingCommon {
+		for _, control := range []uintptr{ui.serviceNameLabel, ui.serviceName, ui.serviceHostLabel, ui.serviceHosts, ui.serviceHostsHelp} {
+			showWindow.Call(control, 0)
+		}
 	}
 }
 
 func (app *application) selectedService() (core.CustomService, bool) {
 	ui := &app.ui
+	if ui.commonSelected {
+		return app.settings.CommonService(), true
+	}
 	if ui.customIndex >= 0 && ui.customIndex < app.settings.CustomServiceCount() {
 		return app.settings.CustomService(ui.customIndex), true
 	}
@@ -119,12 +136,18 @@ func (app *application) showSelectedService() {
 	service, selected := app.selectedService()
 	if selected {
 		setText := user32.NewProc("SetWindowTextW")
-		setText.Call(ui.serviceTitle, uintptr(unsafe.Pointer(wide(service.Name))))
-		host, suffix := serviceHostSummary(ui.site, service)
-		setText.Call(ui.serviceHostsText, uintptr(unsafe.Pointer(wide(host+suffix))))
-		check(ui.finalURLCheck, service.ChecksFinalURL())
+		name := service.Name
+		if ui.commonSelected {
+			name = "共通設定"
+		}
+		setText.Call(ui.serviceTitle, uintptr(unsafe.Pointer(wide(name))))
+		if !ui.commonSelected {
+			host, suffix := serviceHostSummary(ui.site, service)
+			setText.Call(ui.serviceHostsText, uintptr(unsafe.Pointer(wide(host+suffix))))
+			check(ui.finalURLCheck, service.ChecksFinalURL())
+		}
 	}
-	showWindow.Call(ui.note, 5*boolArg(selected && ui.site == core.YouTube && ui.showsChips()))
+	showWindow.Call(ui.note, 5*boolArg(selected && !ui.commonSelected && ui.site == core.YouTube && ui.showsChips()))
 	app.showServiceControls(selected)
 	app.refreshChipPanel()
 }
@@ -138,6 +161,9 @@ func serviceHostSummary(site core.Site, service core.CustomService) (host, suffi
 }
 
 func (app *application) drawServiceHosts(address uintptr) {
+	if app.ui.commonSelected {
+		return
+	}
 	service, selected := app.selectedService()
 	if !selected {
 		return
@@ -189,8 +215,9 @@ func (app *application) beginServiceEdit(add bool) {
 		return
 	}
 	ui.editingService = true
+	ui.editingCommon = !add && ui.commonSelected
 	ui.editingIndex = -1
-	ui.editingDefault = !add && ui.site != noDefaultSite
+	ui.editingDefault = !add && !ui.commonSelected && ui.site != noDefaultSite
 	app.resizeSettingsWindow()
 	name, host, keys := "", "", ""
 	if !add {
@@ -205,6 +232,9 @@ func (app *application) beginServiceEdit(add bool) {
 	}
 	setText := user32.NewProc("SetWindowTextW")
 	title := "サービスを編集"
+	if ui.editingCommon {
+		title = "共通設定を編集"
+	}
 	if add {
 		title = "サービスを追加"
 	}
@@ -214,14 +244,46 @@ func (app *application) beginServiceEdit(add bool) {
 	setText.Call(ui.serviceParameters, uintptr(unsafe.Pointer(wide(keys))))
 	user32.NewProc("EnableWindow").Call(ui.siteList, 0)
 	showWindow.Call(ui.note, 0)
+	app.layoutServiceEditor()
 	app.refreshChipPanel()
 	app.showServiceControls(selected)
-	user32.NewProc("SetFocus").Call(ui.serviceName)
+	focus := ui.serviceName
+	if ui.editingCommon {
+		focus = ui.serviceParameters
+	}
+	user32.NewProc("SetFocus").Call(focus)
+}
+
+func (app *application) layoutServiceEditor() {
+	ui := &app.ui
+	moveWindow := user32.NewProc("MoveWindow")
+	for _, item := range []struct {
+		control               uintptr
+		normalY, normalHeight int32
+		commonY, commonHeight int32
+	}{
+		{ui.serviceParameterLabel, 247, 24, 58, 24},
+		{ui.serviceParameters, 273, 90, 83, 280},
+		{ui.regexHelpButton, 239, 30, 50, 30},
+	} {
+		for _, existing := range ui.controls {
+			if existing.handle == item.control {
+				y, height := item.normalY, item.normalHeight
+				if ui.editingCommon {
+					y, height = item.commonY, item.commonHeight
+				}
+				moveWindow.Call(item.control, ui.scale(existing.x), ui.vertical(y), ui.scale(existing.width), ui.vertical(height), 1)
+				break
+			}
+		}
+	}
 }
 
 func (app *application) finishServiceEdit() {
 	ui := &app.ui
 	ui.editingService = false
+	ui.editingCommon = false
+	app.layoutServiceEditor()
 	app.resizeSettingsWindow()
 	user32.NewProc("EnableWindow").Call(ui.siteList, 1)
 	app.refreshSettings()
@@ -274,7 +336,9 @@ func (app *application) serviceCommand(id int) bool {
 		name, hosts, parameters := windowText(ui.serviceName), windowText(ui.serviceHosts), windowText(ui.serviceParameters)
 		var next core.Settings
 		var err error
-		if ui.editingDefault {
+		if ui.editingCommon {
+			next, err = app.settings.WithCommonServiceEditor(parameters)
+		} else if ui.editingDefault {
 			next, err = app.settings.WithDefaultServiceEditor(ui.site, name, hosts, parameters)
 		} else {
 			next, err = app.settings.WithCustomServiceEditor(ui.editingIndex, name, hosts, parameters)
@@ -287,9 +351,10 @@ func (app *application) serviceCommand(id int) bool {
 			errorBox(app.window, "サービスを保存できませんでした。", err)
 			return true
 		}
-		if !ui.editingDefault {
+		if !ui.editingDefault && !ui.editingCommon {
 			ui.site = noDefaultSite
 			ui.customIndex = ui.editingIndex
+			ui.commonSelected = false
 			if ui.customIndex < 0 {
 				ui.customIndex = next.CustomServiceCount() - 1
 				ui.chips.offset = 0
@@ -299,7 +364,7 @@ func (app *application) serviceCommand(id int) bool {
 		app.finishServiceEdit()
 	case idDropService:
 		service, selected := app.selectedService()
-		if !selected {
+		if !selected || ui.commonSelected {
 			return true
 		}
 		if messageBox(app.window, "サービスを削除", "「"+service.Name+"」を削除しますか？", 0x124) != 6 {

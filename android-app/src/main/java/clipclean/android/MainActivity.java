@@ -106,7 +106,8 @@ public final class MainActivity extends Activity {
         content.addView(resetDefaults);
 
         String[] siteLabels = new String[siteCount(settings)];
-        int sitePosition = 0;
+        siteLabels[0] = getString(R.string.common_service);
+        int sitePosition = 1;
         for (int i = 0; i < Mobile.siteCount(); i++) {
             if (settings.hasDefaultService(i)) siteLabels[sitePosition++] = settings.defaultServiceName(i);
         }
@@ -123,8 +124,7 @@ public final class MainActivity extends Activity {
                 android.R.layout.simple_spinner_item, siteLabels);
         siteAdapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         sites.setAdapter(siteAdapter);
-        if (selectedSite >= 0) sites.setSelection(selectedSite, false);
-        sites.setEnabled(siteLabels.length > 0);
+        sites.setSelection(selectedSite, false);
         content.addView(sites, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -140,7 +140,7 @@ public final class MainActivity extends Activity {
         editService.setText(R.string.edit_service);
         Button deleteService = new Button(this);
         deleteService.setText(R.string.delete_service);
-        editActions.setVisibility(selectedSite >= 0 ? View.VISIBLE : View.GONE);
+        deleteService.setVisibility(selectedSite == 0 ? View.GONE : View.VISIBLE);
         editService.setOnClickListener(view -> editService(selectedSite));
         deleteService.setOnClickListener(view -> deleteService(selectedSite));
         editActions.addView(editService, new LinearLayout.LayoutParams(0,
@@ -159,7 +159,7 @@ public final class MainActivity extends Activity {
             @Override public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
                 if (position == selectedSite) return;
                 selectedSite = position;
-                editActions.setVisibility(View.VISIBLE);
+                deleteService.setVisibility(position == 0 ? View.GONE : View.VISIBLE);
                 renderRules(rules, position);
             }
 
@@ -171,31 +171,38 @@ public final class MainActivity extends Activity {
 
     private void renderRules(LinearLayout content, int site) {
         content.removeAllViews();
-        if (site < 0) {
-            TextView empty = new TextView(this);
-            empty.setText(R.string.no_services);
-            empty.setPadding(0, dp(16), 0, 0);
-            content.addView(empty);
-            return;
-        }
+        boolean common = site == 0;
         int customIndex = customServiceIndex(site);
-        int defaultID = defaultServiceID(site);
-        if (customIndex >= 0) {
+        int defaultID = common ? -1 : defaultServiceID(site);
+        if (!common && customIndex >= 0) {
             addHostsPreview(content, settings.customServiceHosts(customIndex));
             addRedirectCheckSwitch(content, settings.customServiceChecksRedirect(customIndex),
                     (current, checked) -> current.withCustomServiceChecksRedirect(customIndex, checked));
-        } else if (defaultID >= 0) {
+        } else if (!common && defaultID >= 0) {
             addHostsPreview(content, settings.defaultServiceHosts(defaultID));
             addRedirectCheckSwitch(content, settings.defaultServiceChecksRedirect(defaultID),
                     (current, checked) -> current.withDefaultServiceChecksRedirect(defaultID, checked));
-        } else {
+        } else if (!common) {
             return;
         }
         boolean removesUnknown;
         Toggle toggleUnknown;
         FlowLayout removeGroup = chipGroup(content, R.string.remove_parameters);
         FlowLayout keepGroup = chipGroup(content, R.string.keep_parameters);
-        if (customIndex >= 0) {
+        if (common) {
+            String[] entries = parameterEntries(settings.commonServiceParameterEntries());
+            for (int j = 0; j < entries.length; j++) {
+                int parameter = j;
+                boolean removed = settings.commonServiceParameterRemoved(parameter);
+                String detail = settings.commonServiceParameterDetail(parameter);
+                addChip(removed ? removeGroup : keepGroup, parameter, entries[j],
+                        detail.isEmpty() ? null : detail, removed,
+                        view -> moveChip(content, site, view, current ->
+                                current.withCommonServiceParameterRemoved(parameter, !removed)));
+            }
+            removesUnknown = settings.commonServiceRemovesUnknown();
+            toggleUnknown = (current, checked) -> current.withCommonServiceRemovedUnknown(checked);
+        } else if (customIndex >= 0) {
             String[] entries = parameterEntries(settings.customServiceParameterEntries(customIndex));
             for (int j = 0; j < entries.length; j++) {
                 int parameter = j;
@@ -441,7 +448,7 @@ public final class MainActivity extends Activity {
     }
 
     private int siteCount(Settings value) {
-        return defaultServiceCount(value) + value.customServiceCount();
+        return 1 + defaultServiceCount(value) + value.customServiceCount();
     }
 
     private int defaultServiceCount(Settings value) {
@@ -453,7 +460,7 @@ public final class MainActivity extends Activity {
     }
 
     private int clampSite(int site, Settings value) {
-        return Math.max(-1, Math.min(site, siteCount(value) - 1));
+        return Math.max(0, Math.min(site, siteCount(value) - 1));
     }
 
     private int defaultServiceID(int position) {
@@ -461,7 +468,8 @@ public final class MainActivity extends Activity {
     }
 
     private int defaultServiceID(int position, Settings value) {
-        if (position < 0) return -1;
+        if (position <= 0) return -1;
+        position--;
         for (int i = 0; i < Mobile.siteCount(); i++) {
             if (!value.hasDefaultService(i)) continue;
             if (position-- == 0) return i;
@@ -471,7 +479,7 @@ public final class MainActivity extends Activity {
 
     private int defaultServicePosition(int id, Settings value) {
         if (!value.hasDefaultService(id)) return -1;
-        int position = 0;
+        int position = 1;
         for (int i = 0; i < id; i++) {
             if (value.hasDefaultService(i)) position++;
         }
@@ -479,28 +487,36 @@ public final class MainActivity extends Activity {
     }
 
     private int customServiceIndex(int site) {
-        int index = site - defaultServiceCount(settings);
+        int index = site - 1 - defaultServiceCount(settings);
         return index >= 0 && index < settings.customServiceCount() ? index : -1;
     }
 
     private void editService(int selection) {
+        boolean commonService = selection == 0;
         int defaultID = defaultServiceID(selection);
         int customIndex = customServiceIndex(selection);
-        boolean editing = defaultID >= 0 || customIndex >= 0;
+        boolean editing = commonService || defaultID >= 0 || customIndex >= 0;
         LinearLayout fields = new LinearLayout(this);
         fields.setOrientation(LinearLayout.VERTICAL);
         fields.setPadding(dp(24), dp(8), dp(24), 0);
-        TextView nameLabel = fieldLabel(R.string.service_name_label);
-        EditText name = formField(false);
-        nameLabel.setLabelFor(name.getId());
-        fields.addView(nameLabel);
-        fields.addView(name);
-        TextView hostsLabel = fieldLabel(R.string.service_hosts_label);
-        EditText hosts = formField(true);
-        hostsLabel.setLabelFor(hosts.getId());
-        fields.addView(hostsLabel);
-        fields.addView(hosts);
-        fields.addView(fieldLabel(R.string.service_hosts_help));
+        final EditText name;
+        final EditText hosts;
+        if (!commonService) {
+            TextView nameLabel = fieldLabel(R.string.service_name_label);
+            name = formField(false);
+            nameLabel.setLabelFor(name.getId());
+            fields.addView(nameLabel);
+            fields.addView(name);
+            TextView hostsLabel = fieldLabel(R.string.service_hosts_label);
+            hosts = formField(true);
+            hostsLabel.setLabelFor(hosts.getId());
+            fields.addView(hostsLabel);
+            fields.addView(hosts);
+            fields.addView(fieldLabel(R.string.service_hosts_help));
+        } else {
+            name = null;
+            hosts = null;
+        }
         TextView parametersLabel = fieldLabel(R.string.service_parameters_label);
         EditText parameters = formField(true);
         parametersLabel.setLabelFor(parameters.getId());
@@ -517,31 +533,39 @@ public final class MainActivity extends Activity {
         formError.setTextColor(getColor(android.R.color.holo_red_dark));
         fields.addView(formError);
         if (editing) {
-            name.setText(defaultID >= 0 ? settings.defaultServiceName(defaultID)
-                    : settings.customServiceName(customIndex));
-            hosts.setText(defaultID >= 0 ? settings.defaultServiceHosts(defaultID)
-                    : settings.customServiceHosts(customIndex));
-            parameters.setText(defaultID >= 0 ? settings.defaultServiceParameterEntries(defaultID)
-                    : settings.customServiceParameterEntries(customIndex));
+            if (commonService) {
+                parameters.setText(settings.commonServiceEditorEntries());
+            } else {
+                name.setText(defaultID >= 0 ? settings.defaultServiceName(defaultID)
+                        : settings.customServiceName(customIndex));
+                hosts.setText(defaultID >= 0 ? settings.defaultServiceHosts(defaultID)
+                        : settings.customServiceHosts(customIndex));
+                parameters.setText(defaultID >= 0 ? settings.defaultServiceParameterEntries(defaultID)
+                        : settings.customServiceParameterEntries(customIndex));
+            }
         }
         ScrollView formScroll = new ScrollView(this);
         formScroll.addView(fields);
         AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle(editing ? R.string.edit_service : R.string.add_custom_service)
+                .setTitle(commonService ? R.string.edit_common_service
+                        : editing ? R.string.edit_service : R.string.add_custom_service)
                 .setView(formScroll)
                 .setNegativeButton(R.string.cancel, null)
                 .setPositiveButton(editing ? R.string.save : R.string.add, null)
                 .create();
         dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
                 .setOnClickListener(view -> {
-                    String serviceName = name.getText().toString().trim();
-                    String serviceHosts = hosts.getText().toString().trim();
+                    String serviceName = commonService ? "" : name.getText().toString().trim();
+                    String serviceHosts = commonService ? "" : hosts.getText().toString().trim();
                     String serviceParameters = parameters.getText().toString();
-                    name.setError(null);
-                    hosts.setError(null);
+                    if (!commonService) {
+                        name.setError(null);
+                        hosts.setError(null);
+                    }
                     parameters.setError(null);
                     formError.setText("");
-                    if (serviceName.isEmpty() || serviceHosts.isEmpty() || serviceParameters.trim().isEmpty()) {
+                    if (!commonService &&
+                            (serviceName.isEmpty() || serviceHosts.isEmpty() || serviceParameters.trim().isEmpty())) {
                         showFormError(formError, formScroll, getString(R.string.required_field));
                         if (serviceName.isEmpty()) name.setError(getString(R.string.required_field));
                         if (serviceHosts.isEmpty()) hosts.setError(getString(R.string.required_field));
@@ -552,11 +576,13 @@ public final class MainActivity extends Activity {
                     }
                     int scrollPosition = scroll.getScrollY();
                     try {
-                        Settings next = defaultID >= 0
-                                ? settings.withDefaultService(defaultID, serviceName,
-                                        serviceHosts, serviceParameters)
-                                : settings.withCustomService(customIndex, serviceName,
-                                        serviceHosts, serviceParameters);
+                        Settings next = commonService
+                                ? settings.withCommonServiceEditor(serviceParameters)
+                                : defaultID >= 0
+                                        ? settings.withDefaultService(defaultID, serviceName,
+                                                serviceHosts, serviceParameters)
+                                        : settings.withCustomService(customIndex, serviceName,
+                                                serviceHosts, serviceParameters);
                         if (!store.save(next)) {
                             showFormError(formError, formScroll, getString(R.string.settings_save_failed));
                             return;
@@ -656,7 +682,7 @@ public final class MainActivity extends Activity {
         int defaultID = defaultServiceID(selectedSite, current);
         if (defaultID >= 0) return defaultServicePosition(defaultID, reset);
         int customIndex = customServiceIndex(selectedSite);
-        if (customIndex >= 0) return (int) Mobile.siteCount() + customIndex;
+        if (customIndex >= 0) return defaultServiceCount(reset) + 1 + customIndex;
         return 0;
     }
 
@@ -744,7 +770,7 @@ public final class MainActivity extends Activity {
         String host = withoutWww(current.customServiceHost(customIndex));
         for (int i = 0; i < imported.customServiceCount(); i++) {
             for (String candidate : imported.customServiceHosts(i).split("\n")) {
-                if (host.equals(withoutWww(candidate))) return defaultServiceCount(imported) + i;
+                if (host.equals(withoutWww(candidate))) return defaultServiceCount(imported) + 1 + i;
             }
         }
         return clampSite(selectedSite, imported);

@@ -187,13 +187,22 @@ func cleanURL(ctx context.Context, input string, settings Settings, resolve redi
 		var remove bool
 		switch {
 		case !matchedService:
-			remove = utm.matchesParameter(name)
+			remove = false
 		case site == siteCount:
 			remove = custom.shouldRemoveParameter(name)
 		case settings.defaultService[site] != nil:
 			remove = settings.shouldRemoveDefault(site, host, uri.Path, name, value)
 		default:
 			remove = shouldRemove(site, host, uri.Path, name, value, settings)
+		}
+		if site != siteCount && defaultProtectedParameter(site, uri.Path, name, value) {
+			remove = false
+		} else if matchedService && settings.explicitlyKeepsParameter(site, custom, name) && !(site == X && host == "t.co" && (name == "s" || name == "t")) {
+			remove = false
+		} else if settings.commonServiceOverrides(name) {
+			remove = matchedService && remove && explicitlyRemovesParameter(site, custom, name, settings)
+		} else {
+			remove = remove || settings.commonServiceRemoves(name)
 		}
 		if !remove {
 			kept = append(kept, entry)

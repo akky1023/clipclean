@@ -140,10 +140,19 @@ func (panel *chipPanel) owns(window uintptr) bool {
 
 func (ui *settingsUI) showsChips() bool {
 	return !ui.preferences && !ui.showingRegexHelp && !ui.editingService &&
-		(ui.site != noDefaultSite || ui.customIndex >= 0)
+		(ui.commonSelected || ui.site != noDefaultSite || ui.customIndex >= 0)
 }
 
 func (app *application) settingsChips() []parameterChip {
+	if app.ui.commonSelected {
+		service := app.settings.CommonService()
+		entries := service.ParameterEntries()
+		chips := make([]parameterChip, 0, len(entries)+1)
+		for i, name := range entries {
+			chips = append(chips, parameterChip{i, name, app.settings.CommonServiceParameterDetail(i), service.ParameterRemoved(i)})
+		}
+		return append(chips, parameterChip{-1, "他のパラメータ", "リストにないパラメータ", service.RemoveUnknown})
+	}
 	service, selected := app.selectedService()
 	if !selected {
 		return nil
@@ -163,6 +172,9 @@ func (app *application) settingsChips() []parameterChip {
 func (app *application) parameterDescription(service core.CustomService, index int, entry string) string {
 	if app.ui.site != noDefaultSite {
 		return app.settings.DefaultServiceParameterDetail(app.ui.site, index)
+	}
+	if app.ui.commonSelected {
+		return app.settings.CommonServiceParameterDetail(index)
 	}
 	return service.ParameterDescriptions[entry]
 }
@@ -329,6 +341,10 @@ func (app *application) toggleChip(buttonIndex int) {
 	next := app.settings
 	var err error
 	switch {
+	case ui.commonSelected && chip.index < 0:
+		next, err = next.WithCommonServiceRemovedUnknown(!chip.removed)
+	case ui.commonSelected:
+		next, err = next.WithCommonServiceParameterRemoved(chip.index, !chip.removed)
 	case ui.customIndex >= 0 && chip.index < 0:
 		next, err = next.WithCustomServiceRemovedUnknown(ui.customIndex, !chip.removed)
 	case ui.customIndex >= 0:

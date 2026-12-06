@@ -89,10 +89,12 @@ func (s Settings) DefaultService(site Site) CustomService {
 	service.CheckFinalURL = boolPointer(s.ChecksDefaultServiceFinalURL(site))
 	for _, rule := range sites[site].rules {
 		if rule.ID == utm.ID {
-			service.ParameterRegex = append(service.ParameterRegex, utmRegex)
-			service.regex = append(service.regex, utmPattern)
-			if !s.Removes(site, rule) {
-				service.DisabledParameterRegex = append(service.DisabledParameterRegex, utmRegex)
+			if value, configured := s.remove[site][rule.ID]; configured {
+				service.ParameterRegex = append(service.ParameterRegex, utmRegex)
+				service.regex = append(service.regex, utmPattern)
+				if !value {
+					service.DisabledParameterRegex = append(service.DisabledParameterRegex, utmRegex)
+				}
 			}
 			continue
 		}
@@ -130,8 +132,17 @@ func (s Settings) DefaultServiceParameterDetail(site Site, parameterIndex int) s
 	}
 	overlay := s.defaultService[site]
 	if overlay == nil {
-		if parameterIndex < len(sites[site].rules) {
-			return sites[site].rules[parameterIndex].Label
+		for _, rule := range sites[site].rules {
+			if rule.ID == utm.ID {
+				if _, configured := s.remove[site][rule.ID]; configured && parameterIndex == 0 {
+					return rule.Label
+				}
+				continue
+			}
+			if parameterIndex == 0 {
+				return rule.Label
+			}
+			parameterIndex--
 		}
 		return ""
 	}
@@ -376,9 +387,6 @@ func (s Settings) shouldRemoveDefault(site Site, host, path, name, rawValue stri
 	}
 	if service.matchesParameterWithState(name, true) {
 		return false
-	}
-	if utm.matchesParameter(name) {
-		return true
 	}
 	if service.matchesParameterWithState(name, false) {
 		return !shortShareOnly

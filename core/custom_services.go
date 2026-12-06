@@ -237,13 +237,34 @@ func parseService(name, hosts, parameters string, site Site, editDescriptions bo
 		return CustomService{}, invalidCustomHost()
 	}
 	service := CustomService{Name: name, Host: hostList[0], AdditionalHosts: hostList[1:], ExactHosts: true}
+	if err := parseParameterEntries(&service, parameters, editDescriptions); err != nil {
+		return CustomService{}, err
+	}
+	return validateService(service, site)
+}
+
+func parseCommonParameters(parameters string) (CustomService, error) {
+	service := defaultCommonService()
+	service.Parameters = nil
+	service.ParameterRegex = nil
+	service.ParameterDescriptions = nil
+	service.DisabledParameters = nil
+	service.DisabledParameterRegex = nil
+	service.regex = nil
+	if err := parseParameterEntries(&service, parameters, true); err != nil {
+		return CustomService{}, err
+	}
+	return validateParameterRules(service)
+}
+
+func parseParameterEntries(service *CustomService, parameters string, editDescriptions bool) error {
 	for line := range strings.SplitSeq(parameters, "\n") {
 		line = strings.TrimSpace(line)
 		if editDescriptions {
 			entry, description, annotated := splitParameterDescription(line)
 			if annotated {
 				if entry == "" || !strings.HasPrefix(entry, "/") && !validParameterName(entry) {
-					return CustomService{}, errors.New("説明を付けるパラメータは1行に1つずつ入力してください")
+					return errors.New("説明を付けるパラメータは1行に1つずつ入力してください")
 				}
 				service.setParameterDescription(entry, strings.TrimSpace(description))
 				line = entry
@@ -252,16 +273,16 @@ func parseService(name, hosts, parameters string, site Site, editDescriptions bo
 		if strings.HasPrefix(line, "/") {
 			expression, err := delimitedPattern(line)
 			if err != nil {
-				return CustomService{}, err
+				return err
 			}
 			service.ParameterRegex = append(service.ParameterRegex, expression)
 		} else if line == "regex:" || strings.HasPrefix(line, "regex: ") {
-			return CustomService{}, errors.New("正規表現は /…/ で囲んで入力してください")
+			return errors.New("正規表現は /…/ で囲んで入力してください")
 		} else {
 			service.Parameters = append(service.Parameters, strings.FieldsFunc(line, parameterSeparator)...)
 		}
 	}
-	return validateService(service, site)
+	return nil
 }
 
 func (s *CustomService) copyParameterDescriptions(previous CustomService) {
@@ -317,6 +338,16 @@ func migrateLegacyParameters(service *CustomService, builtIn bool) {
 	service.Parameters = parameters
 }
 
+func migrateInheritedDefaultUTM(service *CustomService) {
+	if slices.Contains(service.DisabledParameterRegex, utmRegex) {
+		return
+	}
+	service.ParameterRegex = slices.DeleteFunc(service.ParameterRegex, func(expression string) bool {
+		return expression == utmRegex
+	})
+	delete(service.ParameterDescriptions, "/"+utmRegex+"/")
+}
+
 // Older versions stored built-in parameter names as quoted regular expressions.
 func normalizeDefaultParameterExpressions(service *CustomService, site Site) {
 	service.ParameterRegex = slices.DeleteFunc(service.ParameterRegex, func(expression string) bool {
@@ -343,6 +374,10 @@ func normalizeDefaultParameterExpressions(service *CustomService, site Site) {
 }
 
 func validateService(service CustomService, allowedSite Site) (CustomService, error) {
+	return validateServiceAllowEmpty(service, allowedSite, false)
+}
+
+func validateServiceAllowEmpty(service CustomService, allowedSite Site, allowEmpty bool) (CustomService, error) {
 	service.Name = strings.TrimSpace(service.Name)
 	if service.Name == "" || !utf8.ValidString(service.Name) || strings.ContainsFunc(service.Name, unicode.IsControl) {
 		return CustomService{}, errors.New("サービス名を入力してください")
@@ -386,7 +421,15 @@ func validateService(service CustomService, allowedSite Site) (CustomService, er
 	if validDefaultSite(allowedSite) {
 		normalizeDefaultParameterExpressions(&service, allowedSite)
 	}
-	if len(service.Parameters) == 0 && len(service.ParameterRegex) == 0 {
+	return validateParameterRulesAllowEmpty(service, allowEmpty)
+}
+
+func validateParameterRules(service CustomService) (CustomService, error) {
+	return validateParameterRulesAllowEmpty(service, false)
+}
+
+func validateParameterRulesAllowEmpty(service CustomService, allowEmpty bool) (CustomService, error) {
+	if !allowEmpty && len(service.Parameters) == 0 && len(service.ParameterRegex) == 0 {
 		return CustomService{}, errors.New("削除するパラメータ名または正規表現を入力してください")
 	}
 	parameters := make([]string, 0, len(service.Parameters))
@@ -607,5 +650,5 @@ func (s CustomService) shouldRemoveParameter(name string) bool {
 	if (len(s.DisabledParameters) > 0 || len(s.DisabledParameterRegex) > 0) && s.matchesParameterWithState(name, true) {
 		return false
 	}
-	return utm.matchesParameter(name) || s.RemoveUnknown || s.matchesParameterWithState(name, false)
+	return s.RemoveUnknown || s.matchesParameterWithState(name, false)
 }
