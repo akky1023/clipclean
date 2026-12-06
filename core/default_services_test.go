@@ -205,7 +205,7 @@ func TestFreshDefaultServicePatternsRoundTrip(t *testing.T) {
 	}{
 		{GoogleMaps, "https://www.google.com/search?q=clip&entry=ttu"},
 		{Amazon, "https://www.amazon.co.jp/ap/signin?ref_=campaign"},
-		{TikTok, "https://www.tiktok.com/login?utm_source=share"},
+		{TikTok, "https://www.tiktok.com/login?_r=share"},
 		{Facebook, "https://www.facebook.com/l.php?fbclid=share"},
 	}
 
@@ -336,7 +336,7 @@ func TestEditedDefaultHostAliasesStayExact(t *testing.T) {
 		{"x.com", true}, {"www.x.com", true}, {"t.co", true},
 		{"www.t.co", false}, {"x.com.", false},
 	} {
-		if got := Clean("https://"+test.host+"/u?utm_source=1", renamed).Supported; got != test.supported {
+		if got := Clean("https://"+test.host+"/u?a=1", renamed).Supported; got != test.supported {
 			t.Errorf("renamed %s supported=%t, want %t", test.host, got, test.supported)
 		}
 	}
@@ -345,7 +345,7 @@ func TestEditedDefaultHostAliasesStayExact(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if Clean("https://www.x.com/u?utm_source=1", edited).Supported || !Clean("https://x.com/u?utm_source=1", edited).Supported {
+	if Clean("https://www.x.com/u?a=1", edited).Supported || !Clean("https://x.com/u?a=1", edited).Supported {
 		t.Fatal("removing one displayed alias did not remove just that alias")
 	}
 	unknown, err := renamed.WithDefaultServiceRemovedUnknown(X, true)

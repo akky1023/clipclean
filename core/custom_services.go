@@ -579,5 +579,5 @@ func (s CustomService) shouldRemoveParameter(name string) bool {
 	if (len(s.DisabledParameters) > 0 || len(s.DisabledParameterRegex) > 0) && s.matchesParameterWithState(name, true) {
 		return false
 	}
-	return s.RemoveUnknown || s.matchesParameterWithState(name, false)
+	return utm.matchesParameter(name) || s.RemoveUnknown || s.matchesParameterWithState(name, false)
 }

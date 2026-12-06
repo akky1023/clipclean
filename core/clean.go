@@ -101,15 +101,15 @@ func cleanURL(input string, settings Settings) (string, bool) {
 		return "", false
 	}
 	host := strings.ToLower(uri.Hostname())
-	site, ok := settings.defaultSiteFor(host, uri.Path, input)
+	site, matchedService := settings.defaultSiteFor(host, uri.Path, input)
 	var custom CustomService
 	if site == siteCount {
-		custom, ok = settings.customServiceForHost(host, input)
-		if !ok {
-			site, custom, ok = settings.serviceForURL(input)
+		custom, matchedService = settings.customServiceForHost(host, input)
+		if !matchedService {
+			site, custom, matchedService = settings.serviceForURL(input)
 		}
 	}
-	if !ok || strings.ContainsAny(uri.Host, "[]") {
+	if strings.ContainsAny(uri.Host, "[]") {
 		return "", false
 	}
 	if port := uri.Port(); port != "" {
@@ -127,7 +127,7 @@ func cleanURL(input string, settings Settings) (string, bool) {
 		return "", false
 	}
 	if query == "" {
-		return input, true
+		return input, matchedService
 	}
 
 	entries := strings.Split(query, "&")
@@ -137,11 +137,14 @@ func cleanURL(input string, settings Settings) (string, bool) {
 		key, value, _ := strings.Cut(entry, "=")
 		name, _ := url.QueryUnescape(key)
 		var remove bool
-		if site == siteCount {
+		switch {
+		case !matchedService:
+			remove = utm.matchesParameter(name)
+		case site == siteCount:
 			remove = custom.shouldRemoveParameter(name)
-		} else if settings.defaultService[site] != nil {
+		case settings.defaultService[site] != nil:
 			remove = settings.shouldRemoveDefault(site, host, uri.Path, name, value)
-		} else {
+		default:
 			remove = shouldRemove(site, host, uri.Path, name, value, settings)
 		}
 		if !remove {
@@ -150,7 +153,7 @@ func cleanURL(input string, settings Settings) (string, bool) {
 		}
 	}
 	if len(kept) == len(entries) {
-		return input, true
+		return input, matchedService
 	}
 
 	output := head[:strings.IndexByte(head, '?')]
@@ -184,7 +187,7 @@ func shouldRemove(site Site, host, path, name, rawValue string, settings Setting
 		}
 	}
 
-	// On short URLs, only the designated share parameter uses the listed rules.
+	// Short URLs use the UTM rule and the designated share rule.
 	shortShareOnly := host == "maps.app.goo.gl" && name != "g_st" ||
 		site == TikTok && !strings.HasPrefix(path, "/@") && name != "_r"
 	for _, rule := range sites[site].rules {
@@ -193,7 +196,7 @@ func shouldRemove(site Site, host, path, name, rawValue string, settings Setting
 			if host == "t.co" && (name == "s" || name == "t") {
 				break
 			}
-			return !shortShareOnly && settings.Removes(site, rule)
+			return (rule.ID == utm.ID || !shortShareOnly) && settings.Removes(site, rule)
 		}
 	}
 	return settings.RemovesUnknown(site)

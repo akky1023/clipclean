@@ -336,6 +336,9 @@ func (s Settings) shouldRemoveDefault(site Site, host, path, name, rawValue stri
 	if service.matchesParameterWithState(name, true) {
 		return false
 	}
+	if utm.matchesParameter(name) {
+		return true
+	}
 	if service.matchesParameterWithState(name, false) {
 		return !shortShareOnly
 	}

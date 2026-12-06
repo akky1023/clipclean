@@ -1,6 +1,6 @@
 # ClipClean
 
-X、Instagram、YouTube、Amazon、楽天市場、TikTok、Google マップ、Facebook のURLから共有情報などのクエリパラメータを削除します。処理は端末内で行われます。短縮URLは元の形式のまま使えます。
+サービス未登録のURLも含め、HTTP(S) URLから `utm_` で始まるクエリパラメータを大文字・小文字を問わず削除します。該当するルールをサービスの「削除しないパラメータ」に移すと、そのサービスでは保持できます。X、Instagram、YouTube、Amazon、楽天市場、TikTok、Google マップ、Facebook では共有情報などのパラメータも削除します。処理は端末内で行われます。短縮URLは元の形式のまま使えます。
 
 ## Windows
 

@@ -271,7 +271,7 @@ func TestServiceURLPatterns(t *testing.T) {
 	settings, err := (Settings{}).WithCustomService(-1, "Articles",
 		`/^https://example\.com/article/[0-9]{1,2}\?/
 /^https:\/\/blog\.example\.net\/post\//
-short.example`, "/utm_.*/")
+short.example`, "ref\n/utm_.*/")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -293,10 +293,10 @@ short.example`, "/utm_.*/")
 		input, want string
 		supported   bool
 	}{
-		{"https://example.com/article/12?utm_source=1&id=2#part", "https://example.com/article/12?id=2#part", true},
-		{"https://example.com/article/123?utm_source=1", "https://example.com/article/123?utm_source=1", false},
-		{"https://example.com.evil.test/article/12?utm_source=1", "https://example.com.evil.test/article/12?utm_source=1", false},
-		{"https://blog.example.net/post/a?utm_source=1&ref=2", "https://blog.example.net/post/a?utm_source=1", true},
+		{"https://example.com/article/12?ref=1&id=2#part", "https://example.com/article/12?id=2#part", true},
+		{"https://example.com/article/123?ref=1", "https://example.com/article/123?ref=1", false},
+		{"https://example.com.evil.test/article/12?ref=1", "https://example.com.evil.test/article/12?ref=1", false},
+		{"https://blog.example.net/post/a?utm_source=1&ref=2", "https://blog.example.net/post/a", true},
 		{"https://short.example/jump?utm_source=1", "https://short.example/jump", true},
 		{"https://youtube.com/watch?v=1&si=2", "https://youtube.com/watch?v=1", true},
 		{"https://youtube.com/shorts/1?si=2", "https://youtube.com/shorts/1?si=2", false},
