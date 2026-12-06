@@ -28,34 +28,8 @@ Android 8.0 以降で `ClipClean-Android.apk` をインストールできます�
 - 「文章や複数行に含まれるURLも整理する」を ON にすると、共有文の中にある対応URLも処理します。
 - 設定のエクスポートとインポートで、同じ JSON ファイルを Windows と Android で使えます。
 
-## ビルド
+## 配布ファイルの検証
 
 配布ファイルを検証するには、Release の `SHA256SUMS.txt` を同じフォルダーに保存して `sha256sum -c SHA256SUMS.txt` を実行します。Windows PowerShell では `Get-FileHash` で各ファイルの SHA-256 を表示して照合できます。
 
-Go 1.26 以降で共通処理をテストできます。
-
-```powershell
-go test ./...
-```
-
-### Windows
-
-Windows の PowerShell で実行すると、`dist/ClipClean-Windows.zip` が生成されます。ビルドと実行に Java は不要です。
-
-```powershell
-.\windows\package.ps1
-```
-
-### Android
-
-JDK 17、Gradle 8.11.1、Android SDK Platform 35、Android NDK r28 以降を用意し、`JAVA_HOME` と `ANDROID_HOME` を設定します。サイドバイサイドでインストールした NDK は自動検出されます。`ANDROID_NDK_HOME` で個別に指定できます。Go Mobile は Go モジュールに記録されたバージョンを Gradle が呼び出します。
-
-```powershell
-gradle :android-app:debugApk
-```
-
-`dist/ClipClean-Android-debug.apk` が生成されます。デバッグ版のアプリIDは `net.neomenia.clipclean.debug` です。Android の画面、共有メニュー、クリップボード連携には Java を使い、URL整理と設定処理は Windows と同じ Go コードを呼び出します。
-
-### Go から利用する
-
-`net.neomenia/clipclean/core` の `core.Clean(text, settings)` で、整理後の文字列、対応URLの有無、変更の有無を取得できます。`core.Settings{}` は初期設定です。`core.DecodeSettings` に既存の設定JSONを渡すと、保存済みの設定を使えます。
+[開発ガイド](DEVELOPMENT.md)
