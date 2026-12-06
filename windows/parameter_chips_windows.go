@@ -584,7 +584,7 @@ func (app *application) drawChip(address uintptr, buttonIndex int) {
 	if ui.dark {
 		brush = darkThemeBrush
 		if fillIndex == colorWindow {
-			fill, line, ink = darkInputColor, 0x00707070, darkTextColor
+			fill, line, ink = darkInputColor, darkOutlineColor, darkTextColor
 		}
 	}
 	penWidth := uintptr(1)

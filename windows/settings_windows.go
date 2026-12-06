@@ -282,6 +282,12 @@ func (app *application) setDarkMode(dark bool) {
 		return
 	}
 	ui.dark = dark
+	const bmSetStyle, ownerDraw = 0x00f4, 0x000b
+	buttonStyle := uintptr(0) // BS_PUSHBUTTON
+	if dark {
+		buttonStyle = ownerDraw
+	}
+	sendMessage.Call(ui.preferencesButton, bmSetStyle, buttonStyle, 0)
 	controls := make([]uintptr, 0, len(ui.controls))
 	for _, control := range ui.controls {
 		controls = append(controls, control.handle)
