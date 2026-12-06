@@ -22,7 +22,9 @@ const (
 	wmMouseWheel = 0x020a
 
 	chipAnimationTimer    = 2
-	chipAnimationDuration = 220 * time.Millisecond
+	chipAnimationDuration = 160 * time.Millisecond
+
+	chipMoveFlags = 0x15 // SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
 )
 
 var invalidateChip = user32.NewProc("InvalidateRect")
@@ -50,10 +52,16 @@ type chipButton struct {
 	position point
 }
 
+type chipMove struct {
+	window            uintptr
+	index             int
+	from, to, current point
+}
+
 type chipAnimation struct {
-	window, previousSibling uintptr
-	from, to, current       point
-	started                 time.Time
+	moves                         []chipMove
+	started                       time.Time
+	raisedWindow, previousSibling uintptr
 }
 
 type chipPanel struct {
@@ -62,6 +70,7 @@ type chipPanel struct {
 	scroll, tips uintptr
 	rows         []chipRow
 	offset       int
+	visibleCount int
 	animation    chipAnimation
 }
 
@@ -199,6 +208,7 @@ func (panel *chipPanel) setTooltip(owner uintptr, button *chipButton, detail str
 }
 
 func (panel *chipPanel) hide(owner uintptr) {
+	panel.visibleCount = 0
 	for i := range panel.buttons {
 		panel.setTooltip(owner, &panel.buttons[i], "")
 		showWindow.Call(panel.buttons[i].window, 0)
@@ -254,6 +264,7 @@ func (app *application) renderChipPanel() {
 			invalidateChip.Call(button.window, 0, 0)
 		}
 	}
+	panel.visibleCount = nextButton
 	for i := nextButton; i < len(panel.buttons); i++ {
 		panel.setTooltip(app.window, &panel.buttons[i], "")
 		showWindow.Call(panel.buttons[i].window, 0)
@@ -275,9 +286,16 @@ func (app *application) toggleChip(buttonIndex int) {
 		return
 	}
 	chip := button.chip
-	from := button.position
-	if panel.animation.window == button.window {
-		from = panel.animation.current
+	var previousPositions map[int]point
+	if app.chipAnimationEnabled() {
+		// Reflow reassigns the button windows. Match positions by parameter instead.
+		previousPositions = make(map[int]point, panel.visibleCount)
+		for _, visible := range panel.buttons[:panel.visibleCount] {
+			previousPositions[visible.chip.index] = visible.position
+		}
+		for _, move := range panel.animation.moves {
+			previousPositions[move.index] = move.current
+		}
 	}
 	next := app.settings
 	var err error
@@ -306,47 +324,76 @@ func (app *application) toggleChip(buttonIndex int) {
 		panel.offset = max(row-chipMaxRows+1, min(panel.offset, row))
 		app.renderChipPanel()
 	}
-	for _, button := range panel.buttons {
-		if visible, _, _ := user32.NewProc("IsWindowVisible").Call(button.window); visible != 0 && button.chip.index == chip.index {
+	for _, button := range panel.buttons[:panel.visibleCount] {
+		if button.chip.index == chip.index {
 			user32.NewProc("SetFocus").Call(button.window)
-			app.startChipAnimation(button, from)
 			break
 		}
 	}
+	app.startChipAnimation(chip.index, previousPositions)
 }
 
-func (app *application) startChipAnimation(button chipButton, from point) {
+func (app *application) chipAnimationEnabled() bool {
 	if app.ui.appearance.DisableParameterAnimation {
-		return
+		return false
 	}
 	const spiGetClientAreaAnimation = 0x1042
 	var enabled int32
 	ok, _, _ := user32.NewProc("SystemParametersInfoW").Call(spiGetClientAreaAnimation, 0, uintptr(unsafe.Pointer(&enabled)), 0)
-	if ok == 0 || enabled == 0 || highContrastEnabled() {
+	return ok != 0 && enabled != 0 && !highContrastEnabled()
+}
+
+func (app *application) startChipAnimation(clickedIndex int, previousPositions map[int]point) {
+	if len(previousPositions) == 0 {
 		return
 	}
-	to := button.position
-	// Auto-scrolling can place the destination in the same visible row as the source.
-	rowHeight := int32(app.ui.vertical(chipRowHeight))
-	if button.chip.removed && from.y <= to.y {
-		from.y = min(to.y+rowHeight, int32(app.ui.vertical(chipTop+(chipMaxRows-1)*chipRowHeight)))
-	} else if !button.chip.removed && from.y >= to.y {
-		from.y = max(to.y-rowHeight, int32(app.ui.vertical(chipTop)))
+	ui := &app.ui
+	panel := &ui.chips
+	animation := chipAnimation{moves: make([]chipMove, 0, panel.visibleCount)}
+	for _, button := range panel.buttons[:panel.visibleCount] {
+		from, wasVisible := previousPositions[button.chip.index]
+		if !wasVisible {
+			continue
+		}
+		to := button.position
+		clicked := button.chip.index == clickedIndex
+		if clicked {
+			// Auto-scrolling can put the destination in the same visible row.
+			rowHeight := int32(ui.vertical(chipRowHeight))
+			if button.chip.removed && from.y <= to.y {
+				from.y = min(to.y+rowHeight, int32(ui.vertical(chipTop+(chipMaxRows-1)*chipRowHeight)))
+			} else if !button.chip.removed && from.y >= to.y {
+				from.y = max(to.y-rowHeight, int32(ui.vertical(chipTop)))
+			}
+		}
+		if from == to {
+			continue
+		}
+		animation.moves = append(animation.moves, chipMove{window: button.window, index: button.chip.index, from: from, to: to, current: from})
+		if clicked {
+			animation.raisedWindow = button.window
+			animation.previousSibling, _, _ = user32.NewProc("GetWindow").Call(button.window, 3) // GW_HWNDPREV
+		}
 	}
-	if from == to {
+	if len(animation.moves) == 0 {
 		return
 	}
 	if timer, _, _ := setTimer.Call(app.window, chipAnimationTimer, 16, 0); timer != 0 {
-		previous, _, _ := user32.NewProc("GetWindow").Call(button.window, 3) // GW_HWNDPREV
-		app.ui.chips.animation = chipAnimation{button.window, previous, from, to, from, time.Now()}
-		const moveFlags = 0x11                                                                 // SWP_NOSIZE | SWP_NOACTIVATE
-		setWindowPos.Call(button.window, 0, uintptr(from.x), uintptr(from.y), 0, 0, moveFlags) // HWND_TOP
+		for _, move := range animation.moves {
+			flags := uintptr(chipMoveFlags)
+			if move.window == animation.raisedWindow {
+				flags = 0x11 // HWND_TOP with SWP_NOSIZE | SWP_NOACTIVATE
+			}
+			setWindowPos.Call(move.window, 0, uintptr(move.from.x), uintptr(move.from.y), 0, 0, flags)
+		}
+		animation.started = time.Now()
+		panel.animation = animation
 	}
 }
 
 func (app *application) advanceChipAnimation() {
 	animation := &app.ui.chips.animation
-	if animation.window == 0 {
+	if len(animation.moves) == 0 {
 		return
 	}
 	progress := float64(time.Since(animation.started)) / float64(chipAnimationDuration)
@@ -354,26 +401,34 @@ func (app *application) advanceChipAnimation() {
 		app.stopChipAnimation()
 		return
 	}
-	eased := progress * (2 - progress)
-	next := point{
-		animation.from.x + int32(float64(animation.to.x-animation.from.x)*eased),
-		animation.from.y + int32(float64(animation.to.y-animation.from.y)*eased),
-	}
-	if next != animation.current {
-		const moveFlags = 0x15 // SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
-		setWindowPos.Call(animation.window, 0, uintptr(next.x), uintptr(next.y), 0, 0, moveFlags)
-		animation.current = next
+	eased := progress * progress * (3 - 2*progress)
+	for i := range animation.moves {
+		move := &animation.moves[i]
+		next := point{
+			move.from.x + int32(float64(move.to.x-move.from.x)*eased),
+			move.from.y + int32(float64(move.to.y-move.from.y)*eased),
+		}
+		if next != move.current {
+			setWindowPos.Call(move.window, 0, uintptr(next.x), uintptr(next.y), 0, 0, chipMoveFlags)
+			move.current = next
+		}
 	}
 }
 
 func (app *application) stopChipAnimation() {
 	panel := &app.ui.chips
 	animation := panel.animation
-	if animation.window != 0 {
-		killTimer.Call(app.window, chipAnimationTimer)
-		panel.animation = chipAnimation{}
-		const moveFlags = 0x11 // SWP_NOSIZE | SWP_NOACTIVATE
-		setWindowPos.Call(animation.window, animation.previousSibling, uintptr(animation.to.x), uintptr(animation.to.y), 0, 0, moveFlags)
+	if len(animation.moves) == 0 {
+		return
+	}
+	killTimer.Call(app.window, chipAnimationTimer)
+	panel.animation = chipAnimation{}
+	for _, move := range animation.moves {
+		after, flags := uintptr(0), uintptr(chipMoveFlags)
+		if move.window == animation.raisedWindow {
+			after, flags = animation.previousSibling, 0x11 // Restore the original tab order.
+		}
+		setWindowPos.Call(move.window, after, uintptr(move.to.x), uintptr(move.to.y), 0, 0, flags)
 	}
 }
 
