@@ -44,9 +44,16 @@ type positionedChip struct {
 }
 
 type chipButton struct {
-	window uintptr
-	chip   parameterChip
-	tip    []uint16
+	window   uintptr
+	chip     parameterChip
+	tip      []uint16
+	position point
+}
+
+type chipAnimation struct {
+	window, previousSibling uintptr
+	from, to, current       point
+	started                 time.Time
 }
 
 type chipPanel struct {
@@ -55,8 +62,7 @@ type chipPanel struct {
 	scroll, tips uintptr
 	rows         []chipRow
 	offset       int
-	animatedChip uintptr
-	animationAt  time.Time
+	animation    chipAnimation
 }
 
 type chipScrollInfo struct {
@@ -78,12 +84,13 @@ type chipTooltipInfo struct {
 func (app *application) buildChipPanel() {
 	panel := &app.ui.chips
 	const columns = (chipAreaWidth + chipGap) / (chipMinWidth + chipGap)
+	const clipSiblings = 0x04000000 // WS_CLIPSIBLINGS
 	for i := 0; i < chipMaxRows*columns; i++ {
-		window := app.control("BUTTON", "", 0x1000b, firstChip+i, rulesLeft, chipTop, chipMinWidth, chipHeight, false) // WS_TABSTOP | BS_OWNERDRAW
+		window := app.control("BUTTON", "", clipSiblings|0x1000b, firstChip+i, rulesLeft, chipTop, chipMinWidth, chipHeight, false) // WS_TABSTOP | BS_OWNERDRAW
 		panel.buttons = append(panel.buttons, chipButton{window: window})
 	}
 	for i := range panel.labels {
-		panel.labels[i] = app.control("STATIC", "", staticNoPrefix, 0, rulesLeft, chipTop, chipAreaWidth, chipHeight, true)
+		panel.labels[i] = app.control("STATIC", "", clipSiblings|staticNoPrefix, 0, rulesLeft, chipTop, chipAreaWidth, chipHeight, true)
 	}
 	panel.scroll = app.control("SCROLLBAR", "", 0x10001, idChipScroll, rulesLeft+rulesWidth-chipScrollWidth, chipTop,
 		chipScrollWidth, chipRowHeight, false) // WS_TABSTOP | SBS_VERT
@@ -239,9 +246,10 @@ func (app *application) renderChipPanel() {
 			button := &panel.buttons[nextButton]
 			nextButton++
 			button.chip = chip.parameterChip
+			button.position = point{int32(ui.scale(rulesLeft)) + chip.x, int32(y)}
 			setText.Call(button.window, uintptr(unsafe.Pointer(wide(chip.name))))
 			panel.setTooltip(app.window, button, chip.detail)
-			setWindowPos.Call(button.window, 0, ui.scale(rulesLeft)+uintptr(chip.x), y, uintptr(chip.width), ui.vertical(chipHeight), positionFlags)
+			setWindowPos.Call(button.window, 0, uintptr(button.position.x), uintptr(button.position.y), uintptr(chip.width), ui.vertical(chipHeight), positionFlags)
 			showWindow.Call(button.window, 5)
 			invalidateChip.Call(button.window, 0, 0)
 		}
@@ -262,10 +270,15 @@ func (app *application) renderChipPanel() {
 func (app *application) toggleChip(buttonIndex int) {
 	ui := &app.ui
 	panel := &ui.chips
-	if visible, _, _ := user32.NewProc("IsWindowVisible").Call(panel.buttons[buttonIndex].window); visible == 0 {
+	button := panel.buttons[buttonIndex]
+	if visible, _, _ := user32.NewProc("IsWindowVisible").Call(button.window); visible == 0 {
 		return
 	}
-	chip := panel.buttons[buttonIndex].chip
+	chip := button.chip
+	from := button.position
+	if panel.animation.window == button.window {
+		from = panel.animation.current
+	}
 	next := app.settings
 	var err error
 	switch {
@@ -296,42 +309,71 @@ func (app *application) toggleChip(buttonIndex int) {
 	for _, button := range panel.buttons {
 		if visible, _, _ := user32.NewProc("IsWindowVisible").Call(button.window); visible != 0 && button.chip.index == chip.index {
 			user32.NewProc("SetFocus").Call(button.window)
-			app.startChipAnimation(button.window)
+			app.startChipAnimation(button, from)
 			break
 		}
 	}
 }
 
-func (app *application) startChipAnimation(window uintptr) {
+func (app *application) startChipAnimation(button chipButton, from point) {
+	if app.ui.appearance.DisableParameterAnimation {
+		return
+	}
 	const spiGetClientAreaAnimation = 0x1042
 	var enabled int32
 	ok, _, _ := user32.NewProc("SystemParametersInfoW").Call(spiGetClientAreaAnimation, 0, uintptr(unsafe.Pointer(&enabled)), 0)
 	if ok == 0 || enabled == 0 || highContrastEnabled() {
 		return
 	}
+	to := button.position
+	// Auto-scrolling can place the destination in the same visible row as the source.
+	rowHeight := int32(app.ui.vertical(chipRowHeight))
+	if button.chip.removed && from.y <= to.y {
+		from.y = min(to.y+rowHeight, int32(app.ui.vertical(chipTop+(chipMaxRows-1)*chipRowHeight)))
+	} else if !button.chip.removed && from.y >= to.y {
+		from.y = max(to.y-rowHeight, int32(app.ui.vertical(chipTop)))
+	}
+	if from == to {
+		return
+	}
 	if timer, _, _ := setTimer.Call(app.window, chipAnimationTimer, 16, 0); timer != 0 {
-		panel := &app.ui.chips
-		panel.animatedChip = window
-		panel.animationAt = time.Now()
-		invalidateChip.Call(window, 0, 0)
+		previous, _, _ := user32.NewProc("GetWindow").Call(button.window, 3) // GW_HWNDPREV
+		app.ui.chips.animation = chipAnimation{button.window, previous, from, to, from, time.Now()}
+		const moveFlags = 0x11                                                                 // SWP_NOSIZE | SWP_NOACTIVATE
+		setWindowPos.Call(button.window, 0, uintptr(from.x), uintptr(from.y), 0, 0, moveFlags) // HWND_TOP
 	}
 }
 
 func (app *application) advanceChipAnimation() {
-	panel := &app.ui.chips
-	if time.Since(panel.animationAt) >= chipAnimationDuration {
+	animation := &app.ui.chips.animation
+	if animation.window == 0 {
+		return
+	}
+	progress := float64(time.Since(animation.started)) / float64(chipAnimationDuration)
+	if progress >= 1 {
 		app.stopChipAnimation()
-	} else {
-		invalidateChip.Call(panel.animatedChip, 0, 0)
+		return
+	}
+	eased := progress * (2 - progress)
+	next := point{
+		animation.from.x + int32(float64(animation.to.x-animation.from.x)*eased),
+		animation.from.y + int32(float64(animation.to.y-animation.from.y)*eased),
+	}
+	if next != animation.current {
+		const moveFlags = 0x15 // SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE
+		setWindowPos.Call(animation.window, 0, uintptr(next.x), uintptr(next.y), 0, 0, moveFlags)
+		animation.current = next
 	}
 }
 
 func (app *application) stopChipAnimation() {
 	panel := &app.ui.chips
-	if panel.animatedChip != 0 {
+	animation := panel.animation
+	if animation.window != 0 {
 		killTimer.Call(app.window, chipAnimationTimer)
-		invalidateChip.Call(panel.animatedChip, 0, 0)
-		panel.animatedChip = 0
+		panel.animation = chipAnimation{}
+		const moveFlags = 0x11 // SWP_NOSIZE | SWP_NOACTIVATE
+		setWindowPos.Call(animation.window, animation.previousSibling, uintptr(animation.to.x), uintptr(animation.to.y), 0, 0, moveFlags)
 	}
 }
 
@@ -423,16 +465,6 @@ func (app *application) drawChip(address uintptr, buttonIndex int) {
 	previousPen, _, _ := selectGDIFont.Call(item.dc, pen)
 	radius := ui.scale(20)
 	b := item.bounds
-	if panel.animatedChip == button.window {
-		remaining := max(0, 1-float64(time.Since(panel.animationAt))/float64(chipAnimationDuration))
-		eased := remaining * remaining
-		insetX := int32(float64(ui.scale(7))*eased + 0.5)
-		insetY := int32(float64(ui.scale(4))*eased + 0.5)
-		b.left += insetX
-		b.right -= insetX
-		b.top += insetY
-		b.bottom -= insetY
-	}
 	gdi32.NewProc("RoundRect").Call(item.dc, uintptr(b.left), uintptr(b.top), uintptr(b.right), uintptr(b.bottom), radius, radius)
 	selectGDIFont.Call(item.dc, previousBrush)
 	selectGDIFont.Call(item.dc, previousPen)
@@ -446,7 +478,6 @@ func (app *application) drawChip(address uintptr, buttonIndex int) {
 	selectGDIFont.Call(item.dc, font)
 	setTextColor.Call(item.dc, ink)
 	setBkMode.Call(item.dc, 1) // TRANSPARENT
-	b = item.bounds
 	b.left += int32(ui.scale(9))
 	b.right -= int32(ui.scale(9))
 	drawText.Call(item.dc, uintptr(unsafe.Pointer(wide(button.chip.name))), ^uintptr(0), uintptr(unsafe.Pointer(&b)),

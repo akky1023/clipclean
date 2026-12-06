@@ -383,9 +383,7 @@ func windowProc(window uintptr, msg uint32, wparam, lparam uintptr) uintptr {
 				app.monitor.update(window, false, app.paused, app.settings)
 				return 0
 			case chipAnimationTimer:
-				if app.ui.chips.animatedChip != 0 {
-					app.advanceChipAnimation()
-				}
+				app.advanceChipAnimation()
 				return 0
 			}
 		case uint32(app.taskbarCreated):

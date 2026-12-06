@@ -20,20 +20,22 @@ import (
 )
 
 const (
-	settingsStyle    = 0x00ca0000 | 0x02000000 // Caption, system menu, minimize button and WS_CLIPCHILDREN.
-	settingsExStyle  = 0x02000000              // WS_EX_COMPOSITED double-buffers child controls.
-	mainWidth        = 640
-	preferencesWidth = 442
-	settingsHeight   = 404
-	pageMargin       = 20
-	rulesLeft        = 202
-	rulesWidth       = mainWidth - rulesLeft - pageMargin
+	settingsStyle     = 0x00ca0000 | 0x02000000 // Caption, system menu, minimize button and WS_CLIPCHILDREN.
+	settingsExStyle   = 0x02000000              // WS_EX_COMPOSITED double-buffers child controls.
+	mainWidth         = 640
+	preferencesWidth  = 442
+	settingsHeight    = 404
+	preferencesHeight = 438
+	pageMargin        = 20
+	rulesLeft         = 202
+	rulesWidth        = mainWidth - rulesLeft - pageMargin
 
 	cbAddString       = 0x0143
 	cbGetCurSel       = 0x0147
 	cbSetCurSel       = 0x014e
 	cbSetDroppedWidth = 0x0160
 
+	idAnimateChips  = 199
 	idEmbedded      = 200
 	idStartup       = 201
 	idExport        = 202
@@ -107,6 +109,7 @@ type settingsUI struct {
 	chips                          chipPanel
 	note                           uintptr
 	embedded, login                uintptr
+	parameterAnimation             uintptr
 	startupResult                  chan error
 }
 
@@ -127,11 +130,11 @@ func (ui *settingsUI) measureDPI() {
 }
 
 func (ui *settingsUI) windowSize() (uintptr, uintptr) {
-	width := int32(mainWidth)
+	width, height := int32(mainWidth), int32(settingsHeight)
 	if ui.preferences {
-		width = preferencesWidth
+		width, height = preferencesWidth, preferencesHeight
 	}
-	bounds := rect{right: int32(ui.scale(width)), bottom: int32(ui.vertical(settingsHeight))}
+	bounds := rect{right: int32(ui.scale(width)), bottom: int32(ui.vertical(height))}
 	user32.NewProc("AdjustWindowRectEx").Call(uintptr(unsafe.Pointer(&bounds)), settingsStyle, 0, settingsExStyle)
 	return uintptr(bounds.right - bounds.left), uintptr(bounds.bottom - bounds.top)
 }
@@ -208,11 +211,13 @@ func (app *application) buildPreferencesPage() {
 	ui.fontBox = app.control("COMBOBOX", "", combo, idFont, 144, 195, 278, 180, false)
 	app.control("STATIC", "文字サイズ", 0, 0, left, 232, 118, 24, false)
 	ui.sizeBox = app.control("COMBOBOX", "", combo, idFontSize, 144, 228, 110, 180, false)
+	ui.parameterAnimation = app.control("BUTTON", "パラメータのアニメーションを有効にする", checkbox|multiline,
+		idAnimateChips, left, 260, width, 34, false)
 
-	app.control("STATIC", "設定ファイル", 0, 0, left, 272, width, 24, true)
-	app.control("BUTTON", "インポート", push, idImport, left, 299, 128, 32, false)
-	app.control("BUTTON", "エクスポート", push, idExport, left+140, 299, 128, 32, false)
-	app.control("BUTTON", "デフォルトのサービスを初期化", push, idResetDefaults, left, 349, 310, 34, false)
+	app.control("STATIC", "設定ファイル", 0, 0, left, 306, width, 24, true)
+	app.control("BUTTON", "インポート", push, idImport, left, 333, 128, 32, false)
+	app.control("BUTTON", "エクスポート", push, idExport, left+140, 333, 128, 32, false)
+	app.control("BUTTON", "デフォルトのサービスを初期化", push, idResetDefaults, left, 383, 310, 34, false)
 }
 
 func (app *application) showPreferences(preferences bool) {
@@ -350,6 +355,7 @@ func (app *application) layoutSettings() {
 func (app *application) refreshSettings() {
 	ui := &app.ui
 	check(ui.embedded, app.settings.EmbeddedURLs)
+	check(ui.parameterAnimation, !ui.appearance.DisableParameterAnimation)
 	app.refreshStartupCheckbox()
 	if ui.showingRegexHelp {
 		return
@@ -416,6 +422,9 @@ func (app *application) settingsCommand(id, notification int, control uintptr) {
 	case id == idStartup:
 		app.changeStartup(enabled)
 		return
+	case id == idAnimateChips:
+		app.changeParameterAnimation(enabled)
+		return
 	case id == idImport || id == idExport:
 		app.transferSettings(id == idExport)
 		return
@@ -429,6 +438,18 @@ func (app *application) settingsCommand(id, notification int, control uintptr) {
 		check(control, !enabled)
 		errorBox(app.window, "設定を保存できませんでした。", err)
 	}
+}
+
+func (app *application) changeParameterAnimation(enabled bool) {
+	ui := &app.ui
+	next := ui.appearance
+	next.DisableParameterAnimation = !enabled
+	if err := writeAppearance(ui.appearanceFile, next); err != nil {
+		check(ui.parameterAnimation, !ui.appearance.DisableParameterAnimation)
+		errorBox(app.window, "表示設定を保存できませんでした。", err)
+		return
+	}
+	ui.appearance = next
 }
 
 func (app *application) dropdownCommand(id, notification int) {
