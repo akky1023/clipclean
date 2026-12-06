@@ -280,21 +280,22 @@ func TestFreshDefaultServicePatternsRoundTrip(t *testing.T) {
 		}
 
 		entries := fresh.ParameterEntries()
-		if len(entries) != len(sites[site].rules) {
+		if len(entries) != len(sites[site].rules)-1 {
 			t.Fatalf("%s has %d displayed parameter entries, want %d", sites[site].label, len(entries), len(sites[site].rules))
 		}
-		for index, entry := range entries {
-			rule := sites[site].rules[index]
-			want := rule.ID
-			if rule.ID == "utm_*" {
-				want = "/" + utmRegex + "/"
+		entryIndex := 0
+		for _, rule := range sites[site].rules {
+			if rule.ID == utm.ID {
+				continue
 			}
-			if entry != want || initial.DefaultServiceParameterDetail(site, index) != rule.Label {
-				t.Errorf("%s parameter entry %d = %q, want %q and its rule description", sites[site].label, index, entry, want)
+			entry := entries[entryIndex]
+			if entry != rule.ID || initial.DefaultServiceParameterDetail(site, entryIndex) != rule.Label {
+				t.Errorf("%s parameter entry %d = %q, want %q and its rule description", sites[site].label, entryIndex, entry, rule.ID)
 			}
-			if fresh.ParameterRemoved(index) != rule.RemoveByDefault {
-				t.Errorf("%s parameter entry %d changed its enabled state", sites[site].label, index)
+			if fresh.ParameterRemoved(entryIndex) != rule.RemoveByDefault {
+				t.Errorf("%s parameter entry %d changed its enabled state", sites[site].label, entryIndex)
 			}
+			entryIndex++
 		}
 
 		edited, err := initial.WithDefaultService(site, fresh.Name,
@@ -311,11 +312,19 @@ func TestFreshDefaultServicePatternsRoundTrip(t *testing.T) {
 		if !slices.Equal(service.HostList(), fresh.HostList()) || !slices.Equal(service.ParameterEntries(), entries) {
 			t.Errorf("%s displayed entries changed after round trip", sites[site].label)
 		}
-		for index, rule := range sites[site].rules {
+		for _, rule := range sites[site].rules {
+			if rule.ID == utm.ID {
+				continue
+			}
+			index := slices.Index(service.ParameterEntries(), rule.ID)
 			if service.ParameterRemoved(index) != rule.RemoveByDefault {
 				t.Errorf("%s parameter %q changed its enabled state after round trip", sites[site].label, rule.ID)
 			}
-			if imported.Removes(site, rule) != rule.RemoveByDefault {
+			wantRemoved := rule.RemoveByDefault
+			if rule.ID == utm.ID {
+				wantRemoved = false
+			}
+			if imported.Removes(site, rule) != wantRemoved {
 				t.Errorf("%s settings ID %q changed its default state", sites[site].label, rule.ID)
 			}
 		}
@@ -413,7 +422,7 @@ func TestEditedDefaultHostAliasesStayExact(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	unknown, err = unknown.WithDefaultServiceParameterRemoved(X, 1, false) // s
+	unknown, err = unknown.WithDefaultServiceParameterRemoved(X, slices.Index(unknown.DefaultService(X).ParameterEntries(), "s"), false)
 	if err != nil {
 		t.Fatal(err)
 	}

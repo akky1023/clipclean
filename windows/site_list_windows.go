@@ -27,6 +27,7 @@ type siteListEntry struct {
 	label       string
 	site        core.Site
 	customIndex int // -1 for a built-in service.
+	common      bool
 }
 
 var (
@@ -60,6 +61,7 @@ func (app *application) buildSiteList() {
 func (app *application) refreshSiteList() {
 	ui := &app.ui
 	ui.siteEntries = ui.siteEntries[:0]
+	ui.siteEntries = append(ui.siteEntries, siteListEntry{label: "共通設定", site: noDefaultSite, customIndex: -1, common: true})
 	for i := 0; i < core.SiteCount(); i++ {
 		site := core.Site(i)
 		if app.settings.HasDefaultService(site) {
@@ -71,7 +73,7 @@ func (app *application) refreshSiteList() {
 		service := app.settings.CustomService(i)
 		ui.siteEntries = append(ui.siteEntries, siteListEntry{label: service.Name, site: noDefaultSite, customIndex: i})
 	}
-	slices.SortStableFunc(ui.siteEntries, func(a, b siteListEntry) int {
+	slices.SortStableFunc(ui.siteEntries[1:], func(a, b siteListEntry) int {
 		return cmp.Compare(strings.ToLower(a.label), strings.ToLower(b.label))
 	})
 	sendMessage.Call(ui.siteList, lbResetContent, 0, 0)
@@ -79,7 +81,7 @@ func (app *application) refreshSiteList() {
 		sendMessage.Call(ui.siteList, lbAddString, 0, uintptr(unsafe.Pointer(wide(entry.label))))
 	}
 	row := slices.IndexFunc(ui.siteEntries, func(entry siteListEntry) bool {
-		return entry.site == ui.site && entry.customIndex == ui.customIndex
+		return entry.common == ui.commonSelected && entry.site == ui.site && entry.customIndex == ui.customIndex
 	})
 	ui.selectListRow(row)
 }

@@ -140,6 +140,55 @@ func (s *Settings) ResetDefaultServices() *Settings {
 	return &Settings{s.value.ResetDefaultServices()}
 }
 
+func (s *Settings) CommonServiceParameterEntries() string {
+	return strings.Join(s.value.CommonService().ParameterEntries(), "\n")
+}
+
+func (s *Settings) CommonServiceEditorEntries() string {
+	service := s.value.CommonService()
+	entries := service.ParameterEntries()
+	for i, entry := range entries {
+		entries[i] = core.ParameterEditorLine(entry, s.value.CommonServiceParameterDetail(i))
+	}
+	return strings.Join(entries, "\n")
+}
+
+func (s *Settings) CommonServiceParameterRemoved(parameterIndex int32) bool {
+	return s.value.CommonService().ParameterRemoved(int(parameterIndex))
+}
+
+func (s *Settings) CommonServiceParameterDetail(parameterIndex int32) string {
+	return s.value.CommonServiceParameterDetail(int(parameterIndex))
+}
+
+func (s *Settings) CommonServiceRemovesUnknown() bool {
+	return s.value.CommonService().RemoveUnknown
+}
+
+func (s *Settings) WithCommonServiceParameterRemoved(parameterIndex int32, enabled bool) (*Settings, error) {
+	next, err := s.value.WithCommonServiceParameterRemoved(int(parameterIndex), enabled)
+	if err != nil {
+		return nil, err
+	}
+	return &Settings{next}, nil
+}
+
+func (s *Settings) WithCommonServiceRemovedUnknown(enabled bool) (*Settings, error) {
+	next, err := s.value.WithCommonServiceRemovedUnknown(enabled)
+	if err != nil {
+		return nil, err
+	}
+	return &Settings{next}, nil
+}
+
+func (s *Settings) WithCommonServiceEditor(parameters string) (*Settings, error) {
+	next, err := s.value.WithCommonServiceEditor(parameters)
+	if err != nil {
+		return nil, err
+	}
+	return &Settings{next}, nil
+}
+
 func (s *Settings) CustomServiceCount() int32 { return int32(s.value.CustomServiceCount()) }
 
 func (s *Settings) CustomServiceName(index int32) string {

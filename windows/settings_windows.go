@@ -101,12 +101,19 @@ type settingsUI struct {
 	customIndex                    int
 	editingService                 bool
 	editingDefault                 bool
+	editingCommon                  bool
+	commonSelected                 bool
 	editingIndex                   int
 	siteList                       uintptr
 	siteEntries                    []siteListEntry
 	addService                     uintptr
 	serviceView, serviceEditor     []uintptr
 	serviceName, serviceHosts      uintptr
+	serviceNameLabel               uintptr
+	serviceHostLabel               uintptr
+	serviceHostsHelp               uintptr
+	serviceParameterLabel          uintptr
+	serviceParameterHelp           uintptr
 	serviceParameters              uintptr
 	noServices                     uintptr
 	serviceTitle, serviceHostsText uintptr
@@ -186,6 +193,8 @@ const (
 func (app *application) buildSettings() {
 	ui := &app.ui
 	ui.customIndex = -1
+	ui.site = noDefaultSite
+	ui.commonSelected = true
 	app.buildRulesPage()
 	ui.preferencesStart = len(ui.controls)
 	app.buildPreferencesPage()
@@ -371,6 +380,7 @@ func (app *application) layoutSettings() {
 		moveWindow.Call(control.handle, ui.scale(control.x), ui.vertical(control.y),
 			ui.scale(control.width), ui.vertical(control.height), 1)
 	}
+	app.layoutServiceEditor()
 }
 
 func (app *application) refreshSettings() {
@@ -391,10 +401,11 @@ func (app *application) refreshSettings() {
 
 func (app *application) showSite(entry siteListEntry) {
 	ui := &app.ui
-	if ui.site != entry.site || ui.customIndex != entry.customIndex {
+	if ui.site != entry.site || ui.customIndex != entry.customIndex || ui.commonSelected != entry.common {
 		ui.chips.offset = 0
 	}
 	ui.site, ui.customIndex = entry.site, entry.customIndex
+	ui.commonSelected = entry.common
 	app.showSelectedService()
 }
 

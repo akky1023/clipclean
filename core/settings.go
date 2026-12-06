@@ -20,11 +20,15 @@ type Settings struct {
 	custom               []CustomService
 	defaultService       [siteCount]*CustomService
 	defaultDeleted       [siteCount]bool
+	commonService        *CustomService
 }
 
 func (s Settings) Removes(site Site, rule Rule) bool {
 	if value, ok := s.remove[site][rule.ID]; ok {
 		return value
+	}
+	if rule.ID == utm.ID {
+		return false
 	}
 	return rule.RemoveByDefault
 }
@@ -57,6 +61,7 @@ type settingsFile struct {
 	EmbeddedURLs   bool                   `json:"embeddedUrls"`
 	Sites          map[string]siteOptions `json:"sites"`
 	CustomServices []CustomService        `json:"customServices,omitempty"`
+	CommonService  *CustomService         `json:"commonService,omitempty"`
 }
 
 type siteOptions struct {
@@ -69,10 +74,20 @@ type siteOptions struct {
 }
 
 func EncodeSettings(s Settings) []byte {
-	file := settingsFile{1, s.EmbeddedURLs, make(map[string]siteOptions), s.custom}
+	commonService := s.commonService
+	if commonService == nil {
+		commonService = &defaultCommonRules
+	}
+	file := settingsFile{Version: 1, EmbeddedURLs: s.EmbeddedURLs, Sites: make(map[string]siteOptions), CustomServices: s.custom, CommonService: commonService}
 	for index, site := range sites {
 		rules := make(map[string]bool, len(site.rules))
 		for _, rule := range site.rules {
+			if rule.ID == utm.ID {
+				if value, configured := s.remove[index][rule.ID]; configured {
+					rules[rule.ID] = value
+				}
+				continue
+			}
 			rules[rule.ID] = s.Removes(Site(index), rule)
 		}
 		file.Sites[site.id] = siteOptions{
@@ -128,6 +143,7 @@ func DecodeSettings(data []byte) (Settings, error) {
 	if string(root["version"]) != "1" {
 		return s, fmt.Errorf("対応していない設定ファイルの形式です")
 	}
+	_, hasCommonService := root["commonService"]
 	s.EmbeddedURLs, err = readBool(root, "embeddedUrls")
 	if err != nil {
 		return Settings{}, err
@@ -173,7 +189,11 @@ func DecodeSettings(data []byte) (Settings, error) {
 				if err != nil {
 					return Settings{}, err
 				}
-				s.remove[i][rule.ID] = value
+				// Old files stored the enabled default for UTM on every service.
+				// Keep only explicit false values as per-service exceptions.
+				if rule.ID != utm.ID || hasCommonService || !value {
+					s.remove[i][rule.ID] = value
+				}
 			}
 		}
 		if _, present := entry["deleted"]; present {
@@ -201,12 +221,26 @@ func DecodeSettings(data []byte) (Settings, error) {
 				}
 			}
 			migrateLegacyParameters(&service, true)
-			service, err = validateService(service, Site(i))
+			if !hasCommonService {
+				migrateInheritedDefaultUTM(&service)
+			}
+			service, err = validateServiceAllowEmpty(service, Site(i), len(service.Parameters)+len(service.ParameterRegex) == 0)
 			if err != nil {
 				return Settings{}, err
 			}
 			s.defaultService[i] = &service
 		}
+	}
+	if raw, present := root["commonService"]; present {
+		var service CustomService
+		if err := json.Unmarshal(raw, &service); err != nil {
+			return Settings{}, invalidField("commonService")
+		}
+		service, err = validateCommonService(service)
+		if err != nil {
+			return Settings{}, err
+		}
+		s.commonService = &service
 	}
 	if raw, present := root["customServices"]; present {
 		var services []CustomService

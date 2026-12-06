@@ -9,7 +9,6 @@
     <string name="move_to_remove">タップすると削除するパラメータへ移動</string>
     <string name="close">閉じる</string>
     <string name="no_parameters">なし</string>
-    <string name="no_services">サービスがありません。サービスを追加するか、デフォルトのサービスを初期化してください。</string>
     <string name="reset_default_services">デフォルトのサービスを初期化</string>
     <string name="reset_default_services_confirmation">デフォルトのサービスへの編集、削除、パラメータの設定を初期状態に戻します。自分で追加したサービスは残ります。</string>
     <string name="reset">初期化</string>
@@ -21,6 +20,8 @@
     <string name="add_custom_service">サービスを追加</string>
     <string name="edit_service">編集</string>
     <string name="delete_service">削除</string>
+    <string name="common_service">共通設定</string>
+    <string name="edit_common_service">共通設定を編集</string>
     <string name="cancel">キャンセル</string>
     <string name="save">保存</string>
     <string name="add">追加</string>
